@@ -1,4 +1,4 @@
-# PLDN-FAYL: build-apk.yml | versiya: kino-bg-1.2 | satr: 172 | 26-okt-2026
+# PLDN-FAYL: build-apk.yml | versiya: love-bg-1.0 | satr: 181 | 28-noy-2026
 name: Build APK
 
 on:
@@ -111,6 +111,15 @@ jobs:
           sed -i 's#</manifest>#<uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
           sed -i "s#</application>#<service android:name=\"$PKG.PldnUploadService\" android:exported=\"false\" android:foregroundServiceType=\"dataSync\" />\n</application>#" android/app/src/main/AndroidManifest.xml
           grep -n "PldnUploadService\|DATA_SYNC" android/app/src/main/AndroidManifest.xml
+
+      - name: Add Sevgi rejimi background location service
+        run: |
+          PKG=$(grep applicationId android/app/build.gradle | head -1 | sed -E 's/.*"(.*)".*/\1/')
+          JAVADIR=$(dirname "$(find android/app/src/main/java -name MainActivity.java)")
+          sed "s/__PKG__/$PKG/" native/PldnLoveService.java > "$JAVADIR/PldnLoveService.java"
+          sed -i 's#</manifest>#<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />\n<uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />\n<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
+          sed -i "s#</application>#<service android:name=\"$PKG.PldnLoveService\" android:exported=\"false\" android:foregroundServiceType=\"location\" />\n</application>#" android/app/src/main/AndroidManifest.xml
+          grep -n "PldnLoveService\|BACKGROUND_LOCATION\|FOREGROUND_SERVICE_LOCATION" android/app/src/main/AndroidManifest.xml
 
       - name: Sync Capacitor
         run: npx cap sync android
