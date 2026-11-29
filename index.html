@@ -1,5 +1,5 @@
 <!-- VERSION: 269 -->
-<!-- PLDN-FAYL: index.html | uyg'otish versiyasi: bot-mem-2.2 | satr: 24123 | 15-noy-2026 -->
+<!-- PLDN-FAYL: index.html | uyg'otish versiyasi: love-v4 | satr: 24434 | 28-noy-2026 -->
 <!DOCTYPE html>
 <html lang="uz">
 <head>
@@ -15866,9 +15866,9 @@ async function fbOpenChat(info, ensure) {
 })();
 </script>
 <script>
-// ===== SEVGI REJIMI ❤️📍 (5-g'oya, 1-bosqich) ===== VERSION: love-v3
+// ===== SEVGI REJIMI ❤️📍 ===== VERSION: love-v4 (o'z serveri)
 // Xarita (o'z canvas xaritamiz, OpenStreetMap plitkalari), stikerli joylar, ikki tomonlama rozilik, jonli joylashuv.
-// Hozircha Firestore orqali (sinov); keyin o'z serveriga ko'chiriladi.
+// Hammasi o'z serverimizda (love.js, /love): muddat bilan ulashish, fon rejimi, doimiy yo'l tarixi, aloqa holati.
 (function () {
   'use strict';
   /*PURE-BEGIN*/
@@ -15933,6 +15933,53 @@ async function fbOpenChat(info, ensure) {
         } else i++;
       }
       return out;
+    },
+    // ---- yo'l: uzilishlar bo'yicha bo'laklar, eng yaqin nuqta, necha marta o'tilgani ----
+    GAP_MS: 15 * 60000,
+    // 15 daqiqadan uzoq signalsiz oraliqda chiziq uzib qo'yiladi (noma'lum joydan "to'g'ri chiziq" tortilmaydi)
+    splitPath: function (pts, gapMs) {
+      var out = [], cur = [], i;
+      for (i = 0; i < pts.length; i++) {
+        if (cur.length && pts[i].ts - pts[i - 1].ts > gapMs) { if (cur.length > 1) out.push(cur); cur = []; }
+        cur.push(pts[i]);
+      }
+      if (cur.length > 1) out.push(cur);
+      return out;
+    },
+    // q ga eng yaqin nuqta (segmentlar bo'yicha): {d (metr), lat, lng}
+    closest: function (pts, q, gapMs) {
+      var best = null, kx = Math.cos(q.lat * Math.PI / 180) * 111320, ky = 110540, i;
+      for (i = 0; i < pts.length; i++) {
+        var a = pts[i], b = pts[i + 1];
+        var ax = (a.lng - q.lng) * kx, ay = (a.lat - q.lat) * ky, cx = ax, cy = ay;
+        if (b && b.ts - a.ts <= gapMs) {
+          var bx = (b.lng - q.lng) * kx, by = (b.lat - q.lat) * ky, dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+          var t = L2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
+          cx = ax + t * dx; cy = ay + t * dy;
+        }
+        var d = Math.sqrt(cx * cx + cy * cy);
+        if (!best || d < best.d) best = { d: d, lat: q.lat + cy / ky, lng: q.lng + cx / kx };
+      }
+      return best;
+    },
+    // c nuqtasi atrofidan (radius metr) necha marta o'tilgan: ketma-ket "ichida" bo'lgan bo'lak = 1 marta.
+    // Chiqish uchun radius*1.6 dan uzoqlashish kerak (GPS tebranishi bitta o'tishni ikkiga bo'lmasin).
+    passes: function (pts, c, radius, gapMs) {
+      var kx = Math.cos(c.lat * Math.PI / 180) * 111320, ky = 110540, n = 0, inside = false, last = 0, i;
+      for (i = 0; i < pts.length; i++) {
+        var a = pts[i], b = pts[i + 1];
+        if (i > 0 && a.ts - pts[i - 1].ts > gapMs) inside = false;
+        var ax = (a.lng - c.lng) * kx, ay = (a.lat - c.lat) * ky, cx = ax, cy = ay;
+        if (b && b.ts - a.ts <= gapMs) {
+          var bx = (b.lng - c.lng) * kx, by = (b.lat - c.lat) * ky, dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy;
+          var t = L2 > 0 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
+          cx = ax + t * dx; cy = ay + t * dy;
+        }
+        var d = Math.sqrt(cx * cx + cy * cy);
+        if (d <= radius) { if (!inside) n++; inside = true; last = a.ts; }
+        else if (d > radius * 1.6) inside = false;
+      }
+      return { count: n, last: last };
     }
   };
 
@@ -15994,13 +16041,23 @@ async function fbOpenChat(info, ensure) {
       fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       fctx.clearRect(0, 0, W, H);
       self.paths.forEach(function (pa) {
-        if (!pa.pts || pa.pts.length < 2) return;
-        fctx.save(); fctx.lineJoin = 'round'; fctx.lineCap = 'round'; fctx.lineWidth = 4; fctx.strokeStyle = pa.color; fctx.globalAlpha = 0.85;
-        fctx.beginPath();
-        pa.pts.forEach(function (q, ix) { var sp = toScreen(q.lat, q.lng); if (ix) fctx.lineTo(sp.x, sp.y); else fctx.moveTo(sp.x, sp.y); });
-        fctx.stroke(); fctx.restore();
+        var segs = pa.segs || (pa.pts ? [pa.pts] : []);
+        fctx.save(); fctx.lineJoin = 'round'; fctx.lineCap = 'round'; fctx.lineWidth = pa.width || 4; fctx.strokeStyle = pa.color; fctx.globalAlpha = 0.9;
+        segs.forEach(function (sg) {
+          if (!sg || sg.length < 2) return;
+          fctx.beginPath();
+          var lx = 0, ly = 0, n = sg.length, ix, sp;
+          for (ix = 0; ix < n; ix++) {
+            sp = toScreen(sg[ix].lat, sg[ix].lng);
+            if (ix === 0) { fctx.moveTo(sp.x, sp.y); lx = sp.x; ly = sp.y; continue; }
+            if (ix < n - 1 && Math.abs(sp.x - lx) + Math.abs(sp.y - ly) < 2.5) continue; // ekranda juda yaqin nuqtalarni o'tkazib yuboramiz
+            fctx.lineTo(sp.x, sp.y); lx = sp.x; ly = sp.y;
+          }
+          fctx.stroke();
+        });
+        fctx.restore();
       });
-      var order = { place: 0, peer: 1, me: 2 };
+      var order = { place: 0, stop: 1, peer: 2, me: 3 };
       var list = self.markers.slice().sort(function (a, b) { return order[a.kind] - order[b.kind]; });
       list.forEach(function (m) {
         var p = toScreen(m.lat, m.lng);
@@ -16011,6 +16068,13 @@ async function fbOpenChat(info, ensure) {
           fctx.font = '20px sans-serif'; fctx.textAlign = 'center'; fctx.textBaseline = 'middle'; fctx.fillStyle = '#000';
           fctx.fillText(m.emoji || '📍', p.x, p.y + 1);
           if (self.z >= 13 && m.label) drawLabel(m.label, p.x, p.y + 28, dark);
+        } else if (m.kind === 'stop') {
+          // to'xtab turgan joy: sariq to'rtburchak
+          var s = 9;
+          fctx.save(); fctx.shadowColor = 'rgba(0,0,0,.3)'; fctx.shadowBlur = 4; fctx.shadowOffsetY = 1;
+          fctx.fillStyle = '#ffcc00'; fctx.fillRect(p.x - s, p.y - s, s * 2, s * 2); fctx.restore();
+          fctx.lineWidth = 2; fctx.strokeStyle = '#9a7400'; fctx.strokeRect(p.x - s, p.y - s, s * 2, s * 2);
+          if (self.z >= 15 && m.label) drawLabel(m.label, p.x, p.y + 24, dark);
         } else {
           var col = m.stale ? '#9a9aa0' : m.color;
           if (m.acc) {
@@ -16110,7 +16174,7 @@ async function fbOpenChat(info, ensure) {
     self.hit = function (x, y) {
       var best = null, bd = 1e9;
       self.markers.forEach(function (m) {
-        var p = toScreen(m.lat, m.lng), d = Math.hypot(p.x - x, p.y - y), r = m.kind === 'place' ? 22 : 24;
+        var p = toScreen(m.lat, m.lng), d = Math.hypot(p.x - x, p.y - y), r = m.kind === 'place' ? 22 : (m.kind === 'stop' ? 20 : 24);
         if (d <= r && d < bd) { bd = d; best = m; }
       });
       return best;
@@ -16180,7 +16244,6 @@ async function fbOpenChat(info, ensure) {
   if (typeof fbT !== 'function' || typeof goToScreen !== 'function') return;
   var T = function (uz, ru) { return fbT(uz, ru); };
   var $ = function (id) { return document.getElementById(id); };
-  var PUB_MIN_MS = 10 * 1000, PUB_MIN_DIST = 15, PUB_HEARTBEAT_MS = 45 * 1000;
   var COL_ME = '#2AABEE', COL_PEER = '#ff4d6d';
   var STICKERS = [
     ['🏠', 'Uy', 'Дом'], ['🏫', 'Maktab', 'Школа'], ['🏢', 'Ish joyi', 'Работа'], ['🛒', "Do'kon", 'Магазин'],
@@ -16208,19 +16271,155 @@ async function fbOpenChat(info, ensure) {
     d.style.cssText = 'position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:rgba(0,0,0,.82);color:#fff;padding:10px 18px;border-radius:18px;z-index:99999;font-size:15px;max-width:84%;text-align:center';
     document.body.appendChild(d); setTimeout(function () { d.remove(); }, 3200);
   }
-  function serverTs() { return firebase.firestore.FieldValue.serverTimestamp(); }
+
+  // ---------- o'z serverimiz (VPS): taklif, jonli joylashuv, doimiy tarix, aloqa holati ----------
+  var API = 'https://134-255-228-146.sslip.io/love';
+  var WSU = 'wss://134-255-228-146.sslip.io/love/ws';
+  var COL_PATH = '#e60023'; // sherik yurgan yo'l: qizil chiziq
 
   // ---------- holat ----------
   var S = {
     uid: '', link: null, state: 'none', lastEnd: null, linkReady: false, linkErr: '',
-    peer: { uid: '', name: '', username: '' }, peerDoc: null, peerWasLive: false,
-    myLoc: null, sharing: false, geoStatus: '', centered: false,
+    peer: { uid: '', name: '', username: '' }, peerWasLive: false,
+    mine: null, theirs: null, peerLoc: null, skew: 0,
+    myLoc: null, myNet: null, sharing: false, native: false, geoStatus: '', centered: false,
     places: [], online: (typeof navigator === 'undefined') || navigator.onLine !== false,
-    lastPubAt: 0, lastPubLoc: null, lastOkAt: 0, pubFails: 0, pubErr: '', busy: false,
-    hist: [], peerHist: [], showMe: false, showPeer: false, lastHistUp: 0, lastHistLoc: null
+    lastPubAt: 0, lastPubLoc: null, lastOkAt: 0, pubFails: 0, pubErr: '', busy: false, pendingStop: false,
+    hist: [], peerHist: [], mySegs: [], peerSegs: [], myStopMk: [], peerStopMk: [], myStops: [], peerStops: [],
+    showMe: false, showPeer: true, range: 'all', histLoadedFor: ''
   };
   P._S = S; // faqat sinov uchun
-  var linkUnsub = null, peerUnsub = null, peerUnsubUid = '', map = null, firstOpen = true;
+  P._peerPath = function () { return refreshPeerPath(true); }; // faqat sinov uchun
+  var map = null, firstOpen = true, ws = null, wsTimer = 0, wsTry = 0, stateBusy = false, peerPathAt = 0, tick = 0, resuming = false;
+
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  function srvNow() { return Date.now() + (S.skew || 0); }
+  function loveBridge() { try { return window.PldnLove || null; } catch (_) { return null; } }
+  function dayClock(ts) {
+    var d = new Date(ts), n = new Date(), p = function (x) { return (x < 10 ? '0' : '') + x; };
+    var same = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+    return (same ? '' : p(d.getDate()) + '.' + p(d.getMonth() + 1) + ' ') + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+  function durText(ms) {
+    var m = Math.max(1, Math.round(ms / 60000));
+    if (m < 60) return T(m + ' daqiqa', m + ' мин.');
+    var hh = Math.floor(m / 60), mm = m % 60;
+    return T(hh + ' soat' + (mm ? ' ' + mm + ' daqiqa' : ''), hh + ' ч.' + (mm ? ' ' + mm + ' мин.' : ''));
+  }
+  function durShort(ms) {
+    var m = Math.max(1, Math.round(ms / 60000));
+    if (m < 60) return m + T(' daq', ' мин');
+    return Math.floor(m / 60) + T(' s ', ' ч ') + (m % 60 ? (m % 60) + T(' daq', ' мин') : '');
+  }
+  function rangeFrom() {
+    if (S.range === 'today') { var d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
+    if (S.range === '7d') return Date.now() - 7 * 86400000;
+    return 0;
+  }
+  function rangeKey() { try { return pldnUk('pldn_love_range'); } catch (_) { return ''; } }
+
+  async function lApi(path, method, body) {
+    var u = (typeof fbAuth !== 'undefined' && fbAuth) ? fbAuth.currentUser : null;
+    if (!u) throw { code: 'auth' };
+    var tk = await u.getIdToken();
+    var ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var tm = ctl ? setTimeout(function () { ctl.abort(); }, 15000) : 0;
+    try {
+      var r = await fetch(API + path, {
+        method: method || 'GET',
+        headers: { 'Authorization': 'Bearer ' + tk, 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: ctl ? ctl.signal : undefined
+      });
+      var j = null; try { j = await r.json(); } catch (_) {}
+      return { ok: r.ok, status: r.status, j: j || {} };
+    } catch (e) { throw { code: 'net', message: String((e && e.message) || e) }; }
+    finally { if (tm) clearTimeout(tm); }
+  }
+
+  // ---------- aloqa holati (Wi-Fi / mobil, signal darajasi) ----------
+  function browserNet() {
+    var o = { type: S.online ? '' : 'none', level: -1, gen: '' };
+    try {
+      var c = navigator.connection;
+      if (c && S.online) {
+        if (c.type === 'wifi' || c.type === 'ethernet') o.type = 'wifi'; else if (c.type === 'cellular') o.type = 'mobile';
+        var et = String(c.effectiveType || '').toLowerCase(); if (/^[2-4]g$/.test(et)) o.gen = et.toUpperCase();
+      }
+    } catch (_) {}
+    return o;
+  }
+  function myNetNow() {
+    var B = loveBridge();
+    if (B && B.net) { try { var o = JSON.parse(B.net()); if (o && o.type) return o; } catch (_) {} }
+    return browserNet();
+  }
+  function netEl(n, lost) {
+    var row = h('div', 'pldn-love-net'), t = n && n.type, lvl = (n && typeof n.level === 'number') ? n.level : -1, label;
+    if (t === 'wifi') label = '📶 Wi‑Fi';
+    else if (t === 'mobile') label = '📱 ' + T('Mobil internet', 'Мобильный интернет') + (n.gen ? ' ' + n.gen : '');
+    else if (t === 'none') label = '🚫 ' + T("Internet yo'q", 'Нет интернета');
+    else label = '❔ ' + T("Aloqa turi noma'lum", 'Тип связи неизвестен');
+    row.appendChild(h('span', '', (lost ? T('Oxirgi holat: ', 'Последнее состояние: ') : '') + label));
+    if (t === 'wifi' || t === 'mobile') {
+      var bars = h('span', 'pldn-love-bars'), i, b;
+      for (i = 1; i <= 4; i++) { b = h('i'); b.style.height = (4 + i * 4) + 'px'; if (lvl >= i) b.className = 'on'; bars.appendChild(b); }
+      row.appendChild(bars);
+      row.appendChild(h('span', 'pldn-love-lvl', lvl >= 0 ? T('signal ', 'сигнал ') + lvl + '/4' : T('signal noma\u2019lum', 'сигнал неизвестен')));
+    }
+    return row;
+  }
+  function lostWhy(pv) {
+    if (pv.ev === 'killed') return T("telefon yoki tizim ilovani to'xtatgan bo'lishi mumkin (batareya tejash)", 'телефон или система остановили приложение (экономия батареи)');
+    if (pv.ev === 'stop') return T("ulashish telefondan to'xtatildi", 'передача остановлена с телефона');
+    if (pv.gps === 'off') return T("telefonda GPS o'chirilgan", 'на телефоне выключен GPS');
+    if (pv.gps === 'denied') return T("joylashuv ruxsati olib qo'yilgan", 'отозвано разрешение на местоположение');
+    if (pv.gps === 'nosignal') return T("GPS signali yo'q (bino ichida bo'lishi mumkin)", 'нет сигнала GPS (возможно, в помещении)');
+    if (pv.net && pv.net.type === 'none') return T("internet yo'q edi", 'не было интернета');
+    if (pv.net && pv.net.level >= 0 && pv.net.level <= 1) return T('internet signali juda past edi', 'сигнал интернета был очень слабым');
+    return T("sababi noma'lum: telefon o'chgan yoki internet uzilgan bo'lishi mumkin", 'причина неизвестна: телефон выключен или пропал интернет');
+  }
+  // ulashish muddati: "18:30 gacha (qoldi 1 soat 12 daqiqa)" yoki "o'zi to'xtatgunicha"
+  function shareText(sh) {
+    if (!sh) return '';
+    if (!sh.until) return T("⏱ Ulashish: o'zi to'xtatgunicha", '⏱ Передача: пока сам не остановит');
+    var left = sh.until - srvNow();
+    return T('⏱ Ulashish: ' + dayClock(sh.until) + ' gacha', '⏱ Передача: до ' + dayClock(sh.until)) + (left > 0 ? ' · ' + T('qoldi ', 'осталось ') + durText(left) : '');
+  }
+
+  // ---------- tarix (server, doimiy): yo'l bo'laklari va to'xtash joylari ----------
+  function setHist(isMe, rows) {
+    var pts = (rows || []).map(function (a) { return { ts: a[0], lat: a[1], lng: a[2], acc: a[3] }; });
+    var segs = P.splitPath(pts, P.GAP_MS), stops = P.stops(pts);
+    var mk = stops.map(function (s) { return { kind: 'stop', who: isMe ? 'me' : 'peer', lat: s.lat, lng: s.lng, from: s.from, to: s.to, label: durShort(s.to - s.from) }; });
+    if (isMe) { S.hist = pts; S.mySegs = segs; S.myStops = stops; S.myStopMk = mk; }
+    else { S.peerHist = pts; S.peerSegs = segs; S.peerStops = stops; S.peerStopMk = mk; }
+    syncMarkers();
+  }
+  async function fetchHist(who, from) {
+    var r = await lApi('/hist?who=' + who + '&from=' + (from || 0) + '&max=20000');
+    if (!r.ok) throw { code: 'http' + r.status };
+    return r.j.pts || [];
+  }
+  async function loadPeerHist() {
+    if (S.state !== 'on' || !S.peer.uid) { setHist(false, []); return; }
+    setHist(false, await fetchHist('peer', rangeFrom()));
+  }
+  async function loadMyHist() { setHist(true, await fetchHist('me', rangeFrom())); }
+  // sherik yo'liga yangi nuqtalarni qo'shish (har ~20 soniyada, jonli paytda)
+  async function refreshPeerPath(force) {
+    var now = Date.now();
+    if (S.state !== 'on' || !S.peer.uid || (!force && now - peerPathAt < 20000)) return;
+    peerPathAt = now;
+    try {
+      var last = S.peerHist.length ? S.peerHist[S.peerHist.length - 1].ts : 0;
+      if (!last) { await loadPeerHist(); return; }
+      var rows = await fetchHist('peer', last + 1);
+      if (!rows.length) return;
+      var all = S.peerHist.map(function (p) { return [p.ts, p.lat, p.lng, p.acc]; }).concat(rows);
+      setHist(false, all);
+    } catch (_) {}
+  }
 
   // ---------- joylar (stikerlar): hozircha faqat shu telefonda saqlanadi ----------
   function placesKey() { try { return pldnUk('pldn_love_places'); } catch (_) { return ''; } }
@@ -16272,6 +16471,17 @@ async function fbOpenChat(info, ensure) {
     '.pldn-love-left{margin-left:auto;font-size:12px;font-weight:600;color:#ff9500;white-space:nowrap;padding-left:8px}' +
     '.pldn-love-dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#ff3b30;margin-left:6px}';
   document.head.appendChild(st);
+  var st2 = document.createElement('style');
+  st2.textContent =
+    '.pldn-love-net{display:flex;align-items:center;gap:8px;font-size:14px;line-height:1.4;color:var(--text-secondary);margin-top:4px;flex-wrap:wrap}' +
+    '.pldn-love-bars{display:inline-flex;align-items:flex-end;gap:2px;height:18px}' +
+    '.pldn-love-bars i{display:block;width:4px;border-radius:1px;background:var(--text-secondary);opacity:.3}' +
+    '.pldn-love-bars i.on{background:#34c759;opacity:1}' +
+    '.pldn-love-lvl{font-size:12px;opacity:.85}' +
+    '.pldn-love-btn.wide{display:block;width:100%;margin:8px 0 0}' +
+    '.pldn-love-lost{background:rgba(255,59,48,.13);border-radius:10px;padding:8px 10px;margin-top:8px;font-size:14px;line-height:1.35;color:var(--text-primary)}' +
+    '.pldn-love-ok{background:rgba(52,199,89,.14);border-radius:10px;padding:8px 10px;margin-top:8px;font-size:14px;line-height:1.35;color:var(--text-primary)}';
+  document.head.appendChild(st2);
 
   var BACK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>';
   var scr = h('div', 'screen'); scr.id = 'pldnLoveScreen';
@@ -16312,7 +16522,7 @@ async function fbOpenChat(info, ensure) {
       banner.textContent = T("Xarita yuklanmadi (internet?). Belgilar va koordinatalar ko'rsatilmoqda.", 'Карта не загрузилась (интернет?). Показаны метки и координаты.');
       banner.style.display = failed ? 'block' : 'none';
     };
-    map.onTap = function (m) { if (m) markerInfo(m); };
+    map.onTap = function (m, ll) { if (m) markerInfo(m); else pathTap(ll); };
     map.onLongPress = function (ll) { placeSheet({ lat: ll.lat, lng: ll.lng }); };
     var fabs = h('div', 'pldn-love-fabs');
     function fab(txt, title, fn) { var b = h('button', 'pldn-love-fab', txt); b.title = title; b.addEventListener('click', fn); fabs.appendChild(b); }
@@ -16326,6 +16536,7 @@ async function fbOpenChat(info, ensure) {
     fab('−', 'Zoom out', function () { map.zoomBy(-1); });
     mapBox.append(banner, fabs, h('div', 'pldn-love-attr', '© OpenStreetMap'));
   }
+  function peerName() { return S.peer.name || (S.peer.username ? '@' + S.peer.username : T('Sherik', 'Партнёр')); }
   function visiblePeer() { var v = peerView(); return (v.k === 'live' || v.k === 'stale') ? v : null; }
   function fitAll() {
     var pts = [];
@@ -16337,20 +16548,76 @@ async function fbOpenChat(info, ensure) {
   function syncMarkers() {
     if (!map) return;
     var arr = S.places.map(function (p) { return { kind: 'place', id: p.id, lat: p.lat, lng: p.lng, emoji: p.emoji, label: p.name }; });
+    if (S.showPeer) arr = arr.concat(S.peerStopMk);
+    if (S.showMe) arr = arr.concat(S.myStopMk);
     var pv = visiblePeer();
-    if (pv) {
-      var pn = S.peer.name || (S.peer.username ? '@' + S.peer.username : T('Sherik', 'Партнёр'));
-      arr.push({ kind: 'peer', lat: pv.lat, lng: pv.lng, acc: pv.acc, color: COL_PEER, emoji: '❤', stale: pv.k === 'stale', label: pn + (pv.k === 'stale' ? ' · ' + T('oxirgi', 'последнее') : '') });
-    }
+    if (pv) arr.push({ kind: 'peer', lat: pv.lat, lng: pv.lng, acc: pv.acc, color: COL_PEER, emoji: '❤', stale: pv.k === 'stale', label: peerName() + (pv.k === 'stale' ? ' · ' + T('oxirgi', 'последнее') : '') });
     if (S.myLoc) {
       var mst = P.isStale(S.myLoc.ts, Date.now());
       arr.push({ kind: 'me', lat: S.myLoc.lat, lng: S.myLoc.lng, acc: S.myLoc.acc, color: COL_ME, emoji: '●', stale: mst, label: T('Siz', 'Вы') + (mst ? ' · ' + T('oxirgi', 'последнее') : '') });
     }
     map.setMarkers(arr);
     var paths = [];
-    if (S.showMe && S.hist.length > 1) paths.push({ color: COL_ME, pts: S.hist });
-    if (S.showPeer && S.peerHist.length > 1) paths.push({ color: COL_PEER, pts: S.peerHist });
+    if (S.showMe && S.mySegs.length) paths.push({ color: COL_ME, segs: S.mySegs, width: 4 });
+    if (S.showPeer && S.peerSegs.length) paths.push({ color: COL_PATH, segs: S.peerSegs, width: 4 });
     map.setPaths(paths);
+  }
+  // qizil chiziq ustiga bosilsa: shu yerdan necha marta o'tilgani
+  function pathTap(ll) {
+    if (!map || !ll) return;
+    var thr = 18 * P.mPerPx(ll.lat, map.z), cand = [];
+    if (S.showPeer && S.peerHist.length > 1) cand.push({ who: 'peer', pts: S.peerHist });
+    if (S.showMe && S.hist.length > 1) cand.push({ who: 'me', pts: S.hist });
+    var best = null;
+    cand.forEach(function (c) {
+      var cl = P.closest(c.pts, ll, P.GAP_MS);
+      if (cl && cl.d <= thr && (!best || cl.d < best.cl.d)) best = { c: c, cl: cl };
+    });
+    if (!best) return;
+    var ps = P.passes(best.c.pts, best.cl, 25, P.GAP_MS), isMe = best.c.who === 'me', cnt = Math.max(1, ps.count);
+    openSheet(function (sh, api) {
+      sh.appendChild(h('div', 'pldn-love-h', '🛣 ' + (isMe ? T('Sizning yo\u2019lingiz', 'Ваш путь') : peerName() + T(' yo\u2019li', ': путь'))));
+      sh.appendChild(h('div', 'pldn-love-t', T('Bu yerdan ' + cnt + ' marta o\u2018tilgan', 'Здесь проходили ' + cnt + ' раз(а)')));
+      if (ps.last) sh.appendChild(h('div', 'pldn-love-t', T('Oxirgi marta: ', 'Последний раз: ') + dayClock(ps.last)));
+      sh.appendChild(h('div', 'pldn-love-t', '📌 ' + P.coord(best.cl.lat) + ', ' + P.coord(best.cl.lng)));
+      sh.appendChild(btn(T('Yopish', 'Закрыть'), 'sec', api.close));
+    });
+  }
+  function markerInfo(m) {
+    if (m.kind === 'place') {
+      var p = S.places.filter(function (x) { return x.id === m.id; })[0]; if (!p) return;
+      openSheet(function (sh, api) {
+        sh.appendChild(h('div', 'pldn-love-h', p.emoji + ' ' + p.name));
+        sh.appendChild(h('div', 'pldn-love-t', '📌 ' + P.coord(p.lat) + ', ' + P.coord(p.lng)));
+        sh.appendChild(btn(T('Tahrirlash', 'Изменить'), '', function () { api.close(); placeSheet({ place: p }); }));
+        sh.appendChild(btn(T("O'chirish", 'Удалить'), 'red', function () { api.close(); deletePlace(p); }));
+        sh.appendChild(btn(T('Yopish', 'Закрыть'), 'sec', api.close));
+      });
+      return;
+    }
+    if (m.kind === 'stop') {
+      openSheet(function (sh, api) {
+        var who = m.who === 'me' ? T('Siz', 'Вы') : peerName();
+        sh.appendChild(h('div', 'pldn-love-h', '🟨 ' + who + T(" to'xtab turgan", ' — остановка')));
+        sh.appendChild(h('div', 'pldn-love-t', '⏱ ' + durText(m.to - m.from) + T(" to'xtab turgan", ' на месте')));
+        sh.appendChild(h('div', 'pldn-love-t', dayClock(m.from) + ' – ' + dayClock(m.to)));
+        sh.appendChild(h('div', 'pldn-love-t', '📌 ' + P.coord(m.lat) + ', ' + P.coord(m.lng)));
+        sh.appendChild(btn(T('Yopish', 'Закрыть'), 'sec', api.close));
+      });
+      return;
+    }
+    openSheet(function (sh, api) {
+      var isMe = m.kind === 'me', now = Date.now(), pv = peerView();
+      var ts = isMe ? (S.myLoc && S.myLoc.ts) : pv.ts;
+      var nm = isMe ? T('Siz', 'Вы') : peerName();
+      sh.appendChild(h('div', 'pldn-love-h', (isMe ? '🔵 ' : '❤️ ') + nm + (m.stale ? ' · ' + T("Oxirgi ma'lum joylashuv", 'Последнее известное местоположение') : '')));
+      sh.appendChild(h('div', 'pldn-love-t', '📌 ' + P.coord(m.lat) + ', ' + P.coord(m.lng)));
+      sh.appendChild(h('div', 'pldn-love-t', T('Aniqlik: ±', 'Точность: ±') + Math.round(m.acc || 0) + ' m'));
+      if (ts) sh.appendChild(h('div', 'pldn-love-t', T('Yangilandi: ', 'Обновлено: ') + clock(ts, true) + ' (' + ageText(now - ts) + ')'));
+      if (!isMe && pv.net) sh.appendChild(netEl(pv.net, pv.k === 'stale'));
+      if (!isMe && pv.share) sh.appendChild(h('div', 'pldn-love-t', shareText(pv.share)));
+      sh.appendChild(btn(T('Yopish', 'Закрыть'), 'sec', api.close));
+    });
   }
 
   // ---------- oynalar (sheet) ----------
@@ -16399,29 +16666,6 @@ async function fbOpenChat(info, ensure) {
     S.places = S.places.filter(function (x) { return x.id !== p.id; });
     savePlaces(); syncMarkers(); renderPlaces();
   }
-  function markerInfo(m) {
-    if (m.kind === 'place') {
-      var p = S.places.filter(function (x) { return x.id === m.id; })[0]; if (!p) return;
-      openSheet(function (sh, api) {
-        sh.appendChild(h('div', 'pldn-love-h', p.emoji + ' ' + p.name));
-        sh.appendChild(h('div', 'pldn-love-t', '📌 ' + P.coord(p.lat) + ', ' + P.coord(p.lng)));
-        sh.appendChild(btn(T('Tahrirlash', 'Изменить'), '', function () { api.close(); placeSheet({ place: p }); }));
-        sh.appendChild(btn(T("O'chirish", 'Удалить'), 'red', function () { api.close(); deletePlace(p); }));
-        sh.appendChild(btn(T('Yopish', 'Закрыть'), 'sec', api.close));
-      });
-      return;
-    }
-    openSheet(function (sh, api) {
-      var isMe = m.kind === 'me', now = Date.now();
-      var ts = isMe ? (S.myLoc && S.myLoc.ts) : (peerView().ts);
-      var nm = isMe ? T('Siz', 'Вы') : (S.peer.name || (S.peer.username ? '@' + S.peer.username : T('Sherik', 'Партнёр')));
-      sh.appendChild(h('div', 'pldn-love-h', (isMe ? '🔵 ' : '❤️ ') + nm + (m.stale ? ' · ' + T("Oxirgi ma'lum joylashuv", 'Последнее известное местоположение') : '')));
-      sh.appendChild(h('div', 'pldn-love-t', '📌 ' + P.coord(m.lat) + ', ' + P.coord(m.lng)));
-      sh.appendChild(h('div', 'pldn-love-t', T('Aniqlik: ±', 'Точность: ±') + Math.round(m.acc || 0) + ' m'));
-      if (ts) sh.appendChild(h('div', 'pldn-love-t', T('Yangilandi: ', 'Обновлено: ') + clock(ts, true) + ' (' + ageText(now - ts) + ')'));
-      sh.appendChild(btn(T('Yopish', 'Закрыть'), 'sec', api.close));
-    });
-  }
 
   // ---------- panel: holat qatorlari ----------
   var GEO_MSG = {
@@ -16434,17 +16678,16 @@ async function fbOpenChat(info, ensure) {
   function renderStatus() {
     elStatus.innerHTML = '';
     function warn(txt) { elStatus.appendChild(h('div', 'pldn-love-warn', '⚠️ ' + txt)); }
-    if (S.linkErr === 'permission-denied') warn(T("Sevgi rejimi serverda hali sozlanmagan: Firestore qoidalariga loveLinks va loveLoc bloklarini qo'shing.", 'Режим любви ещё не настроен на сервере: добавьте блоки loveLinks и loveLoc в правила Firestore.'));
+    if (S.linkErr === 'net') warn(T("Sevgi rejimi serveriga ulanib bo'lmadi (internet?).", 'Не удалось подключиться к серверу режима любви (интернет?).'));
+    else if (S.linkErr) warn(T("Sevgi rejimi serveri javob bermayapti. Birozdan so'ng qayta urinib ko'ring.", 'Сервер режима любви не отвечает. Повторите попытку позже.'));
     if (!S.online) {
       var lt = S.lastOkAt || (S.myLoc && S.myLoc.ts) || 0;
       if (S.sharing) warn(T("Internet aloqasi yo'q. Joylashuv hozir yangilanmayapti. Oxirgi ma'lumot: ", 'Нет подключения к интернету. Местоположение сейчас не обновляется. Последние данные: ') + (lt ? clock(lt) : '—'));
       else warn(T("Internet aloqasi yo'q.", 'Нет подключения к интернету.'));
     }
     var g = GEO_MSG[S.geoStatus]; if (g) warn(T(g[0], g[1]));
-    if (S.sharing && S.online && S.pubFails >= 2) {
-      if (S.pubErr === 'permission-denied') warn(T("Joylashuvni yuborishga server ruxsat bermadi (Firestore qoidalari).", 'Сервер не разрешил отправку местоположения (правила Firestore).'));
-      else warn(T('Joylashuvni yangilashda texnik muammo yuz berdi', 'Техническая проблема при обновлении местоположения'));
-    }
+    if (S.sharing && !S.native && loveBridge()) warn(T("Fon xizmati ishlamayapti: ilova yopilsa joylashuv yuborilishi to'xtaydi.", 'Фоновая служба не работает: при закрытии приложения передача остановится.'));
+    if (S.sharing && !S.native && S.online && S.pubFails >= 2) warn(T('Joylashuvni yangilashda texnik muammo yuz berdi', 'Техническая проблема при обновлении местоположения'));
   }
 
   // ---------- panel: rozilik va ulashish ----------
@@ -16471,7 +16714,7 @@ async function fbOpenChat(info, ensure) {
         var u = inp.value.trim();
         if (u.length < 4) { msg.textContent = T('Kamida 4 ta belgi kiriting', 'Введите минимум 4 символа'); return; }
         go.disabled = true; msg.textContent = T('Qidirilmoqda...', 'Поиск...');
-        try { msg.textContent = await sendOffer(u) || ''; } catch (e) { msg.textContent = (typeof fbErrMsg === 'function') ? fbErrMsg(e) : String(e && e.message || e); }
+        try { msg.textContent = await sendOffer(u) || ''; } catch (e) { msg.textContent = (e && e.code === 'net') ? T("Serverga ulanib bo'lmadi", 'Не удалось подключиться к серверу') : ((typeof fbErrMsg === 'function') ? fbErrMsg(e) : String((e && e.message) || e)); }
         go.disabled = false;
       });
       c.append(inp, go, msg);
@@ -16485,19 +16728,32 @@ async function fbOpenChat(info, ensure) {
       c.appendChild(btn(T('Qabul qilish', 'Принять'), 'pink', function () { setLinkStatus({ status: 'accepted' }); }));
       c.appendChild(btn(T('Rad etish', 'Отклонить'), 'sec', function () { setLinkStatus({ status: 'declined' }); }));
     } else if (S.state === 'on') {
+      var B = loveBridge();
       c.appendChild(h('div', 'pldn-love-h', '❤️ ' + T(peerLabel() + ' bilan Sevgi rejimi', 'Режим любви с ' + peerLabel())));
-      c.appendChild(h('div', 'pldn-love-t', S.sharing
-        ? T("Joylashuvingiz hozir sherigingizga ko'rsatilmoqda (ilova ochiq paytda).", 'Ваше местоположение сейчас показывается партнёру (пока приложение открыто).')
-        : T("Siz ulashishni yoqmaguningizcha sherigingiz joylashuvingizni ko'rmaydi.", 'Пока вы не включите передачу, партнёр не видит ваше местоположение.')));
+      if (S.sharing) {
+        c.appendChild(h('div', 'pldn-love-t', T("Joylashuvingiz hozir sherigingizga ko'rsatilmoqda.", 'Ваше местоположение сейчас показывается партнёру.')));
+        c.appendChild(h('div', 'pldn-love-t', shareText(S.mine)));
+        if (B) c.appendChild(h('div', S.native ? 'pldn-love-ok' : 'pldn-love-lost', S.native
+          ? '✅ ' + T("Fon rejimi yoqilgan: ilova yopilsa ham joylashuv yuboriladi.", 'Фоновый режим включён: местоположение передаётся и при закрытом приложении.')
+          : '⚠️ ' + T("Fon rejimi ishlamayapti: ilova yopilsa joylashuv to'xtaydi.", 'Фоновый режим не работает: при закрытии приложения передача остановится.')));
+      } else {
+        c.appendChild(h('div', 'pldn-love-t', T("Siz ulashishni yoqmaguningizcha sherigingiz joylashuvingizni ko'rmaydi.", 'Пока вы не включите передачу, партнёр не видит ваше местоположение.')));
+      }
       c.appendChild(S.sharing
         ? btn('⏹ ' + T("Ulashishni to'xtatish", 'Остановить передачу'), 'red', stopSharing)
         : btn('📡 ' + T('Joylashuvimni ulashish', 'Делиться местоположением'), 'pink', startSharing));
+      if (B && S.sharing && (!B.hasBg() || !B.batteryOk())) c.appendChild(btn('⚙️ ' + T('Fon rejimini sozlash', 'Настроить фоновый режим'), 'sec', function () { setupSheet(B, true); }));
       c.appendChild(btn(T('Rozilikni bekor qilish', 'Отозвать согласие'), 'sec', async function () {
         var ok = await pldnConfirm(T("Sevgi rejimi to'xtatilsinmi? Joylashuv ulashish tugaydi va sherigingizga xabar beriladi.", 'Остановить режим любви? Передача завершится, партнёр получит уведомление.'));
         if (ok) setLinkStatus({ status: 'cancelled', endedBy: S.uid });
       }));
       c.appendChild(btn('🗑 ' + T("Joylashuvimni serverdan o'chirish", 'Удалить моё местоположение с сервера'), 'sec', async function () {
-        S.sharing = false; await ownLocDelete(); notifyHistDel(true); S.hist = []; saveHist(); renderLink(); renderCards(); toast(T("Joylashuvingiz serverdan o'chirildi", 'Ваше местоположение удалено с сервера'));
+        var ok = await pldnConfirm(T("Jonli joylashuvingiz va butun yo'l tarixingiz serverdan o'chiriladi. Qaytarib bo'lmaydi. Davom etilsinmi?", 'Ваше местоположение и вся история пути будут удалены с сервера. Это нельзя отменить. Продолжить?'));
+        if (!ok) return;
+        try { await lApi('/wipe', 'POST', {}); } catch (_) { toast(T("Serverga ulanib bo'lmadi", 'Не удалось подключиться к серверу')); return; }
+        var Bg = loveBridge(); if (Bg) { try { Bg.stop(); } catch (_) {} }
+        S.sharing = false; S.native = false; setHist(true, []); await refreshState();
+        toast(T("Joylashuvingiz serverdan o'chirildi", 'Ваше местоположение удалено с сервера'));
       }));
     }
     updateRow();
@@ -16505,13 +16761,12 @@ async function fbOpenChat(info, ensure) {
 
   // ---------- panel: kartochkalar ----------
   function peerView() {
-    var d = S.peerDoc;
-    if (!d || S.state !== 'on') return { k: 'none' };
-    if (d.sharing === false) return { k: 'stopped' };
-    if (typeof d.lat !== 'number' || typeof d.lng !== 'number') return { k: 'none' };
-    var ts = typeof d.ts === 'number' ? d.ts : (d.at && d.at.toMillis ? d.at.toMillis() : 0);
-    if (!ts) return { k: 'none' };
-    return { k: P.isStale(ts, Date.now()) ? 'stale' : 'live', lat: d.lat, lng: d.lng, acc: d.acc, ts: ts };
+    var t = S.theirs, l = S.peerLoc;
+    if (S.state !== 'on' || !t) return { k: 'none' };
+    if (!t.sharing) return t.reason ? { k: 'stopped', reason: t.reason } : { k: 'none' };
+    if (!l || typeof l.lat !== 'number' || typeof l.lng !== 'number') return { k: 'wait', share: t };
+    var seen = l.seenAt || l.ts, old = (srvNow() - seen) > 75000;
+    return { k: (t.state === 'lost' || old) ? 'stale' : 'live', lat: l.lat, lng: l.lng, acc: l.acc, ts: l.ts, seenAt: seen, net: l.net, gps: l.gps, ev: l.ev, share: t };
   }
   function renderCards() {
     elCards.innerHTML = '';
@@ -16522,17 +16777,24 @@ async function fbOpenChat(info, ensure) {
       me.appendChild(h('div', 'pldn-love-t', '📌 ' + P.coord(L.lat) + ', ' + P.coord(L.lng)));
       me.appendChild(h('div', 'pldn-love-t', T('Aniqlik: ±', 'Точность: ±') + Math.round(L.acc || 0) + ' m · ' + T('Yangilandi: ', 'Обновлено: ') + clock(L.ts, true) + ' (' + ageText(now - L.ts) + ')'));
     } else me.appendChild(h('div', 'pldn-love-t', T('Joylashuv hali aniqlanmadi.', 'Местоположение пока не определено.')));
+    me.appendChild(netEl(S.myNet || myNetNow(), false));
+    if (S.sharing && S.mine) me.appendChild(h('div', 'pldn-love-t', shareText(S.mine)));
     elCards.appendChild(me);
     if (S.state !== 'on') return;
     var pc = h('div', 'pldn-love-card'), pv = peerView();
-    var pn = S.peer.name || peerLabel();
-    pc.appendChild(h('div', 'pldn-love-h', '❤️ ' + pn + (pv.k === 'stale' ? ' · ' + T("Oxirgi ma'lum joylashuv", 'Последнее известное местоположение') : '')));
+    pc.appendChild(h('div', 'pldn-love-h', '❤️ ' + (S.peer.name || peerLabel()) + (pv.k === 'stale' ? ' · ' + T("Oxirgi ma'lum joylashuv", 'Последнее известное местоположение') : '')));
     if (pv.k === 'live' || pv.k === 'stale') {
       pc.appendChild(h('div', 'pldn-love-t', '📌 ' + P.coord(pv.lat) + ', ' + P.coord(pv.lng)));
-      pc.appendChild(h('div', 'pldn-love-t', T('Aniqlik: ±', 'Точность: ±') + Math.round(pv.acc || 0) + ' m · ' + (pv.k === 'stale' ? T("Oxirgi ma'lumot: ", 'Последние данные: ') : T('Yangilandi: ', 'Обновлено: ')) + clock(pv.ts, true) + ' (' + ageText(now - pv.ts) + ')'));
-      if (pv.k === 'stale') pc.appendChild(h('div', 'pldn-love-t', T('Joylashuv hozir yangilanmayapti.', 'Местоположение сейчас не обновляется.')));
-    } else if (pv.k === 'stopped') pc.appendChild(h('div', 'pldn-love-t', T("Foydalanuvchi joylashuv ulashishni to'xtatdi", 'Пользователь остановил передачу местоположения')));
-    else pc.appendChild(h('div', 'pldn-love-t', T('Sherigingiz hozircha joylashuvini ulashmayapti.', 'Партнёр пока не передаёт местоположение.')));
+      pc.appendChild(h('div', 'pldn-love-t', T('Aniqlik: ±', 'Точность: ±') + Math.round(pv.acc || 0) + ' m · ' + (pv.k === 'stale' ? T("Oxirgi ma'lumot: ", 'Последние данные: ') : T('Yangilandi: ', 'Обновлено: ')) + clock(pv.seenAt, true) + ' (' + ageText(srvNow() - pv.seenAt) + ')'));
+      pc.appendChild(netEl(pv.net, pv.k === 'stale'));
+      pc.appendChild(h('div', 'pldn-love-t', shareText(pv.share)));
+      if (pv.k === 'stale') pc.appendChild(h('div', 'pldn-love-lost', '⚠️ ' + T('Aloqa uzildi: ', 'Связь потеряна: ') + lostWhy(pv)));
+    } else if (pv.k === 'wait') {
+      pc.appendChild(h('div', 'pldn-love-t', T("Sherigingiz joylashuvni ulashdi, birinchi nuqta kutilmoqda...", 'Партнёр включил передачу, ждём первую точку...')));
+      pc.appendChild(h('div', 'pldn-love-t', shareText(pv.share)));
+    } else if (pv.k === 'stopped') {
+      pc.appendChild(h('div', 'pldn-love-t', pv.reason === 'expired' ? T("Joylashuv ulashish muddati tugadi", 'Срок передачи местоположения истёк') : T("Foydalanuvchi joylashuv ulashishni to'xtatdi", 'Пользователь остановил передачу местоположения')));
+    } else pc.appendChild(h('div', 'pldn-love-t', T('Sherigingiz hozircha joylashuvini ulashmayapti.', 'Партнёр пока не передаёт местоположение.')));
     elCards.appendChild(pc);
   }
 
@@ -16555,74 +16817,28 @@ async function fbOpenChat(info, ensure) {
   function renderAll() { renderStatus(); renderLink(); renderCards(); renderPlaces(); syncMarkers(); }
 
 
-  // ---------- TARIX (2-bosqich): 24 soat saqlanadi, qolgan vaqt kamayib boradi ----------
-  function histKey() { try { return pldnUk('pldn_love_hist'); } catch (_) { return ''; } }
-  function fresh(a) { var c = Date.now() - P.HIST_MS; return a.filter(function (p) { return p && typeof p.lat === 'number' && typeof p.lng === 'number' && typeof p.ts === 'number' && p.ts > c; }); }
-  function loadHist() {
-    S.hist = []; var k = histKey(); if (!k) return;
-    try { var a = JSON.parse(localStorage.getItem(k) || '[]'); if (Array.isArray(a)) S.hist = fresh(a); } catch (_) {}
-  }
-  function saveHist() { var k = histKey(); if (!k) return; try { localStorage.setItem(k, JSON.stringify(S.hist.slice(-1500))); } catch (_) {} }
-  function recordMine(L) {
-    if (!L || !S.uid) return;
-    var last = S.hist[S.hist.length - 1];
-    if (last && L.ts - last.ts < 60000 && P.dist(last, L) < 25) return;
-    if (last && L.ts <= last.ts) return;
-    S.hist.push({ lat: L.lat, lng: L.lng, acc: Math.round(L.acc || 0), ts: L.ts });
-    S.hist = fresh(S.hist); saveHist();
-  }
-  function uploadHist(L) {
-    if (!fbDb || !S.uid || !S.peer.uid || !L) return;
-    var now = Date.now();
-    if (S.lastHistLoc && now - S.lastHistUp < 60000 && P.dist(S.lastHistLoc, L) < 25) return;
-    S.lastHistUp = now; S.lastHistLoc = { lat: L.lat, lng: L.lng };
-    fbDb.collection('loveHist').doc(S.uid).collection('pts').doc(String(L.ts))
-      .set({ peer: S.peer.uid, lat: L.lat, lng: L.lng, acc: Math.round(L.acc || 0), ts: L.ts }).catch(function () {});
-  }
-  // all=true: hammasini o'chirish; aks holda faqat 24 soatdan eskilarini
-  async function cleanServerHist(all) {
-    if (!fbDb || !S.uid) return;
-    try {
-      var q = fbDb.collection('loveHist').doc(S.uid).collection('pts');
-      if (!all) q = q.where('ts', '<', Date.now() - P.HIST_MS);
-      for (var rounds = 0; rounds < 6; rounds++) {
-        var snap = await q.limit(200).get();
-        if (snap.empty) break;
-        var b = fbDb.batch(); snap.forEach(function (d) { b.delete(d.ref); }); await b.commit();
-        if (snap.size < 200) break;
-      }
-    } catch (_) {}
-  }
-  async function loadPeerHist() {
-    if (!fbDb || S.state !== 'on' || !S.peer.uid) { S.peerHist = []; return; }
-    try {
-      var snap = await fbDb.collection('loveHist').doc(S.peer.uid).collection('pts').where('ts', '>', Date.now() - P.HIST_MS).orderBy('ts').limit(1500).get();
-      var a = []; snap.forEach(function (d) { var v = d.data() || {}; if (typeof v.lat === 'number' && typeof v.lng === 'number' && typeof v.ts === 'number') a.push({ lat: v.lat, lng: v.lng, acc: v.acc || 0, ts: v.ts }); });
-      S.peerHist = a;
-    } catch (e) { S.peerHist = []; throw e; }
-  }
-  function leftText(ts) {
-    var r = P.remain(ts + P.HIST_MS - Date.now());
-    if (r[0] === 'x') return T('muddati tugadi', 'срок истёк');
-    if (r[0] === 'h') return T(r[1] + ' soat qoldi', 'осталось ' + r[1] + ' ч.');
-    return T(r[1] + ' minut qoldi', 'осталось ' + r[1] + ' мин.');
-  }
-  function durText(ms) {
-    var m = Math.max(1, Math.round(ms / 60000));
-    if (m < 60) return T(m + ' daqiqa', m + ' мин.');
-    var hh = Math.floor(m / 60), mm = m % 60;
-    return T(hh + ' soat' + (mm ? ' ' + mm + ' daqiqa' : ''), hh + ' ч.' + (mm ? ' ' + mm + ' мин.' : ''));
-  }
+  // ---------- TARIX: serverda doimiy saqlanadi; faqat egasi o'chira oladi ----------
+  function rangeLabel(r) { return r === 'today' ? T('Bugun', 'Сегодня') : (r === '7d' ? T('7 kun', '7 дней') : T('Hammasi', 'Всё')); }
   function openHistory() {
-    var tab = 'me', ticker = 0;
+    var tab = 'me';
     openSheet(function (sh, api) {
-      var origClose = api.close;
-      api.close = function () { if (ticker) { clearInterval(ticker); ticker = 0; } origClose(); };
       var head = h('div', 'pldn-love-h', '🕘 ' + T('Tarix', 'История'));
-      var note = h('div', 'pldn-love-t', T("Tarix 24 soat saqlanadi, keyin avtomatik o'chadi. O'chirish uchun o'z yozuvingizni bosib turing. Sherigingiz tarixi faqat u joylashuvini ulashganda yoziladi.", 'История хранится 24 часа, затем удаляется. Чтобы удалить, удерживайте свою запись. История партнёра пишется только пока он передаёт местоположение.'));
-      var tabs = h('div', 'pldn-love-tabs'), body = h('div');
+      var note = h('div', 'pldn-love-t', T("Tarix serverda doimiy saqlanadi va faqat uning egasi o'chira oladi (o'z yozuvingizni bosib turing). Sherigingiz tarixi u joylashuvini ulashgan paytlardagina yoziladi.", 'История хранится на сервере постоянно, удалить её может только владелец (удерживайте свою запись). История партнёра записывается только пока он передаёт местоположение.'));
+      var tabs = h('div', 'pldn-love-tabs'), rng = h('div', 'pldn-love-tabs'), body = h('div');
       var tMe = h('button', 'pldn-love-tab', T('Mening tarixim', 'Моя история')), tPe = h('button', 'pldn-love-tab', peerLabel() + T(' tarixi', ': история'));
-      tabs.append(tMe, tPe); sh.append(head, note, tabs, body);
+      tabs.append(tMe, tPe);
+      var chips = {};
+      ['today', '7d', 'all'].forEach(function (r) {
+        var b = h('button', 'pldn-love-tab', rangeLabel(r)); chips[r] = b; rng.appendChild(b);
+        b.addEventListener('click', async function () {
+          if (S.range === r) return; S.range = r;
+          try { var k = rangeKey(); if (k) localStorage.setItem(k, r); } catch (_) {}
+          loading = true; perr = ''; render();
+          try { await Promise.all([tab === 'me' || S.showMe ? loadMyHist() : Promise.resolve(), S.state === 'on' ? loadPeerHist() : Promise.resolve()]); } catch (e) { perr = (e && e.code) || 'error'; }
+          loading = false; if (sh.isConnected) render();
+        });
+      });
+      sh.append(head, note, tabs, rng, body);
       var loading = false, perr = '';
       function lp(el, a, b) {
         var tm = 0, sx = 0, sy = 0, fired = false;
@@ -16650,12 +16866,13 @@ async function fbOpenChat(info, ensure) {
       }
       function render() {
         tMe.className = 'pldn-love-tab' + (tab === 'me' ? ' on' : ''); tPe.className = 'pldn-love-tab' + (tab === 'peer' ? ' on' : '');
+        Object.keys(chips).forEach(function (r) { chips[r].className = 'pldn-love-tab' + (S.range === r ? ' on' : ''); });
         body.textContent = '';
-        var isMe = tab === 'me', pts = fresh(isMe ? S.hist : S.peerHist);
+        var isMe = tab === 'me', pts = isMe ? S.hist : S.peerHist, stops = isMe ? S.myStops : S.peerStops;
         if (!isMe && S.state !== 'on') { body.appendChild(h('div', 'pldn-love-t', T("Sevgi rejimi yoqilmagan.", 'Режим любви не включён.'))); return; }
-        if (!isMe && loading) { body.appendChild(h('div', 'pldn-love-t', T('Yuklanmoqda...', 'Загрузка...'))); return; }
-        if (!isMe && perr) { body.appendChild(h('div', 'pldn-love-warn', '⚠️ ' + (perr === 'permission-denied' ? T("Tarix serverda hali sozlanmagan: Firestore qoidalariga loveHist blokini qo'shing.", 'История ещё не настроена на сервере: добавьте блок loveHist в правила Firestore.') : T('Tarixni yuklab bo‘lmadi', 'Не удалось загрузить историю')))); return; }
-        if (!pts.length) { body.appendChild(h('div', 'pldn-love-t', isMe ? T("Hozircha yozuv yo'q. Joylashuv yoqilganda nuqtalar shu yerda paydo bo'ladi.", 'Пока записей нет. Точки появятся при включённом местоположении.') : T("Hozircha yozuv yo'q. Sherigingiz joylashuvini ulashganda paydo bo'ladi.", 'Пока записей нет. Появятся, когда партнёр передаёт местоположение.'))); return; }
+        if (loading) { body.appendChild(h('div', 'pldn-love-t', T('Yuklanmoqda...', 'Загрузка...'))); return; }
+        if (perr) { body.appendChild(h('div', 'pldn-love-warn', '⚠️ ' + T('Tarixni yuklab bo\u2019lmadi. Internetni tekshirib qayta urinib ko\u2019ring.', 'Не удалось загрузить историю. Проверьте интернет и повторите.'))); return; }
+        if (!pts.length) { body.appendChild(h('div', 'pldn-love-t', isMe ? T("Hozircha yozuv yo'q. Joylashuv yoqilganda nuqtalar shu yerda paydo bo'ladi.", 'Пока записей нет. Точки появятся при включённом местоположении.') : T("Hozircha yozuv yo'q. Sherigingiz joylashuvini ulashganda paydo bo'ladi.", 'Пока записей нет. Появятся, когда партнёр включит передачу.'))); return; }
         var shown = isMe ? S.showMe : S.showPeer;
         var tg = btn((shown ? '🙈 ' + T("Yo'lni yashirish", 'Скрыть путь') : '🛣 ' + T("Yo'lni xaritada ko'rsatish", 'Показать путь на карте')), 'sec', function () {
           if (isMe) S.showMe = !S.showMe; else S.showPeer = !S.showPeer;
@@ -16663,82 +16880,50 @@ async function fbOpenChat(info, ensure) {
           if (!shown) { map.fitPoints(pts.map(function (p) { return { lat: p.lat, lng: p.lng }; })); api.close(); } else render();
         });
         body.appendChild(tg);
-        var stops = P.stops(pts).reverse();
-        if (stops.length) {
-          body.appendChild(h('div', 'pldn-love-h', '🛑 ' + T("To'xtagan joylar", 'Остановки'))).style.marginTop = '12px';
-          stops.forEach(function (sp) {
-            var r = h('div', 'pldn-love-row'), e = h('div', 'e', '🛑'), mid = h('div'); mid.style.flex = '1';
-            mid.appendChild(h('div', 'pldn-love-h', clock(sp.from) + ' – ' + clock(sp.to) + ' · ' + durText(sp.to - sp.from))).style.marginBottom = '0';
+        var rev = stops.slice().reverse();
+        if (rev.length) {
+          body.appendChild(h('div', 'pldn-love-h', '🟨 ' + T("To'xtagan joylar", 'Остановки') + ' (' + rev.length + ')')).style.marginTop = '12px';
+          rev.slice(0, 100).forEach(function (sp) {
+            var r = h('div', 'pldn-love-row'), e = h('div', 'e', '🟨'), mid = h('div'); mid.style.flex = '1';
+            mid.appendChild(h('div', 'pldn-love-h', dayClock(sp.from) + ' – ' + dayClock(sp.to) + ' · ' + durText(sp.to - sp.from))).style.marginBottom = '0';
             mid.appendChild(h('div', 'pldn-love-t', P.coord(sp.lat) + ', ' + P.coord(sp.lng)));
-            var lf = h('div', 'pldn-love-left', leftText(sp.to)); lf.setAttribute('data-ts', sp.to);
-            r.append(e, mid, lf); if (isMe) lp(r, sp.from, sp.to); r.addEventListener('click', function () { map.setView(sp.lat, sp.lng, Math.max(map.z, 17)); api.close(); });
+            r.append(e, mid); if (isMe) lp(r, sp.from, sp.to); r.addEventListener('click', function () { map.setView(sp.lat, sp.lng, Math.max(map.z, 17)); api.close(); });
             body.appendChild(r);
           });
         }
         body.appendChild(h('div', 'pldn-love-h', '📍 ' + T('Nuqtalar', 'Точки') + ' (' + pts.length + ')')).style.marginTop = '12px';
-        pts.slice().reverse().slice(0, 150).forEach(function (p) {
+        pts.slice().reverse().slice(0, 100).forEach(function (p) {
           var r = h('div', 'pldn-love-row'), e = h('div', 'e', isMe ? '🔵' : '❤️'), mid = h('div'); mid.style.flex = '1';
-          mid.appendChild(h('div', 'pldn-love-h', clock(p.ts, true))).style.marginBottom = '0';
+          mid.appendChild(h('div', 'pldn-love-h', dayClock(p.ts) + ':' + (function (s) { return (s < 10 ? '0' : '') + s; })(new Date(p.ts).getSeconds()))).style.marginBottom = '0';
           mid.appendChild(h('div', 'pldn-love-t', P.coord(p.lat) + ', ' + P.coord(p.lng)));
-          var lf = h('div', 'pldn-love-left', leftText(p.ts)); lf.setAttribute('data-ts', p.ts);
-          r.append(e, mid, lf); if (isMe) lp(r, p.ts, p.ts); r.addEventListener('click', function () { map.setView(p.lat, p.lng, Math.max(map.z, 17)); api.close(); });
+          r.append(e, mid); if (isMe) lp(r, p.ts, p.ts); r.addEventListener('click', function () { map.setView(p.lat, p.lng, Math.max(map.z, 17)); api.close(); });
           body.appendChild(r);
         });
+        if (pts.length > 100) body.appendChild(h('div', 'pldn-love-t', T("Ro'yxatda so'nggi 100 ta nuqta ko'rsatilgan; xaritada hammasi chiziladi.", 'В списке показаны последние 100 точек; на карте рисуются все.')));
       }
-      tMe.addEventListener('click', function () { tab = 'me'; render(); });
+      tMe.addEventListener('click', async function () {
+        tab = 'me'; loading = true; perr = ''; render();
+        try { await loadMyHist(); } catch (e) { perr = (e && e.code) || 'error'; }
+        loading = false; if (sh.isConnected) render();
+      });
       tPe.addEventListener('click', async function () {
         tab = 'peer'; loading = true; perr = ''; render();
         try { await loadPeerHist(); } catch (e) { perr = (e && e.code) || 'error'; }
         loading = false; if (sh.isConnected) render();
       });
-      render();
-      ticker = setInterval(function () {
-        if (!sh.isConnected) { clearInterval(ticker); ticker = 0; return; }
-        Array.prototype.forEach.call(body.querySelectorAll('.pldn-love-left'), function (el) { el.textContent = leftText(parseInt(el.getAttribute('data-ts'), 10)); });
-      }, 15000);
+      loading = true; render();
+      loadMyHist().catch(function (e) { perr = (e && e.code) || 'error'; }).then(function () { loading = false; if (sh.isConnected) render(); });
     });
   }
 
-  // ---------- tarixni o'chirish (faqat egasi, bosib turib) va sherikka xabar ----------
-  function notifyHistDel(all) {
-    if (!fbDb || !S.uid || !S.peer.uid || S.state !== 'on') return;
-    fbDb.collection('loveHistDel').doc(S.uid).set({ peer: S.peer.uid, all: !!all, at: serverTs() }).catch(function () {});
-  }
-  // a,b bo'lmasa — hammasi; bo'lsa shu vaqt oralig'idagi nuqtalar
+  // a,b bo'lmasa: butun tarix; bo'lsa shu vaqt oralig'idagi nuqtalar. Sherikka server o'zi xabar beradi.
   async function deleteMyHist(a, b) {
     var all = (a == null);
-    S.hist = all ? [] : S.hist.filter(function (p) { return p.ts < a || p.ts > b; });
-    saveHist();
-    if (all) S.lastHistLoc = null;
-    if (fbDb && S.uid) {
-      try {
-        if (all) await cleanServerHist(true);
-        else {
-          var snap = await fbDb.collection('loveHist').doc(S.uid).collection('pts').where('ts', '>=', a).where('ts', '<=', b).limit(400).get();
-          if (!snap.empty) { var bt = fbDb.batch(); snap.forEach(function (d) { bt.delete(d.ref); }); await bt.commit(); }
-        }
-      } catch (_) {}
-    }
-    notifyHistDel(all);
-    syncMarkers();
-  }
-  var histDelUnsub = null, histDelUid = '';
-  function listenHistDel(uid) {
-    if (histDelUnsub && histDelUid === uid) return;
-    if (histDelUnsub) { try { histDelUnsub(); } catch (_) {} histDelUnsub = null; histDelUid = ''; }
-    if (!uid || !fbDb) return;
-    histDelUid = uid;
-    histDelUnsub = fbDb.collection('loveHistDel').doc(uid).onSnapshot(function (snap) {
-      if (!snap.exists) return;
-      var v = snap.data() || {}, ms = v.at && v.at.toMillis ? v.at.toMillis() : 0;
-      if (!ms || v.peer !== S.uid) return;
-      var k = ''; try { k = pldnUk('pldn_love_histdel_' + uid); } catch (_) {}
-      var seen = 0; try { seen = k ? parseInt(localStorage.getItem(k) || '0', 10) || 0 : 0; } catch (_) {}
-      if (ms <= seen) return;
-      try { if (k) localStorage.setItem(k, String(ms)); } catch (_) {}
-      S.peerHist = []; S.showPeer = false; syncMarkers();
-      toast('🗑 ' + peerLabel() + T(v.all ? ' tarixini o‘chirdi' : ' tarixidan nuqtalarni o‘chirdi', v.all ? ': история удалена' : ': часть истории удалена'));
-    }, function () {});
+    try {
+      var r = await lApi('/hist/delete', 'POST', all ? { all: true } : { a: a, b: b });
+      if (!r.ok) { toast(T("O'chirib bo'lmadi, qayta urinib ko'ring", 'Не удалось удалить, повторите')); return; }
+    } catch (_) { toast(T("Serverga ulanib bo'lmadi", 'Не удалось подключиться к серверу')); return; }
+    setHist(true, all ? [] : S.hist.filter(function (p) { return p.ts < a || p.ts > b; }).map(function (p) { return [p.ts, p.lat, p.lng, p.acc]; }));
   }
 
   // ---------- ⋮ menyu ----------
@@ -16751,12 +16936,6 @@ async function fbOpenChat(info, ensure) {
     m.appendChild(it); document.body.appendChild(m);
     setTimeout(function () { document.addEventListener('click', function cl() { m.remove(); document.removeEventListener('click', cl); }); }, 0);
   });
-  // 24 soatdan o'tgan yozuvlarni davriy tozalash
-  setInterval(function () {
-    if (!S.uid) return;
-    var n = S.hist.length; S.hist = fresh(S.hist); if (S.hist.length !== n) saveHist();
-    S.peerHist = fresh(S.peerHist);
-  }, 5 * 60000);
 
   // ---------- joylashuv (GPS) ----------
   var geoWatch = null, geoNativeOn = false, geoStarting = false;
@@ -16770,7 +16949,6 @@ async function fbOpenChat(info, ensure) {
     var ts = pos.timestamp > 1e12 ? pos.timestamp : Date.now();
     S.myLoc = { lat: c.latitude, lng: c.longitude, acc: c.accuracy || 0, ts: ts };
     setGeo('ok'); S.geoStatus = 'ok';
-    recordMine(S.myLoc);
     if (map && !S.centered && scr.classList.contains('active')) { S.centered = true; map.setView(S.myLoc.lat, S.myLoc.lng, 16); }
     maybePublish(false);
     renderStatus(); renderCards(); syncMarkers();
@@ -16814,9 +16992,10 @@ async function fbOpenChat(info, ensure) {
     geoWatch = null;
   }
 
-  // ---------- ulashish (faqat rozilik berilgan sherikka) ----------
+  // ---------- JS orqali yuborish (faqat fon xizmati bo'lmagan qurilmalarda: brauzer yoki eski APK) ----------
+  var PUB_MIN_MS = 5 * 1000, PUB_MIN_DIST = 10, PUB_HEARTBEAT_MS = 15 * 1000;
   function maybePublish(force) {
-    if (!S.sharing || S.state !== 'on' || !S.myLoc || !S.peer.uid || !fbDb) return;
+    if (!S.sharing || S.native || S.state !== 'on' || !S.myLoc) return;
     var now = Date.now(), L = S.myLoc;
     if (!force) {
       if (now - S.lastPubAt < PUB_MIN_MS) return;
@@ -16824,59 +17003,139 @@ async function fbOpenChat(info, ensure) {
       if (moved < PUB_MIN_DIST && now - S.lastPubAt < PUB_HEARTBEAT_MS) return;
     }
     S.lastPubAt = now; S.lastPubLoc = { lat: L.lat, lng: L.lng };
-    fbDb.collection('loveLoc').doc(S.uid).set({ peer: S.peer.uid, lat: L.lat, lng: L.lng, acc: Math.round(L.acc || 0), ts: L.ts, sharing: true, at: serverTs() })
-      .then(function () { S.pubFails = 0; S.pubErr = ''; S.lastOkAt = Date.now(); uploadHist(L); renderStatus(); })
-      .catch(function (e) { S.pubFails++; S.pubErr = (e && e.code) || 'error'; renderStatus(); });
-  }
-  async function startSharing() {
-    if (S.state !== 'on') return;
-    var ok = await pldnConfirm(T("Joylashuvingiz " + peerLabel() + " ga ko'rsatiladi (ilova ochiq paytda). Istalgan vaqtda to'xtatishingiz mumkin. Davom etilsinmi?", 'Ваше местоположение будет показано ' + peerLabel() + ' (пока приложение открыто). Остановить можно в любой момент. Продолжить?'));
-    if (!ok || S.state !== 'on') return;
-    S.sharing = true; S.lastPubAt = 0; S.lastPubLoc = null; S.pubFails = 0;
-    await startGeo();
-    maybePublish(true);
-    renderLink(); renderCards(); renderStatus();
-  }
-  function stopSharing() {
-    var was = S.sharing; S.sharing = false;
-    if (was && S.uid && S.peer.uid && S.state === 'on' && fbDb) {
-      fbDb.collection('loveLoc').doc(S.uid).set({ peer: S.peer.uid, sharing: false, at: serverTs() }).catch(function () {});
-    }
-    renderLink(); renderCards(); renderStatus();
-  }
-  function ownLocDelete() {
-    if (!fbDb || !S.uid) return Promise.resolve();
-    return Promise.all([fbDb.collection('loveLoc').doc(S.uid).delete().catch(function () {}), cleanServerHist(true)]);
+    var net = myNetNow();
+    lApi('/loc', 'POST', { lat: L.lat, lng: L.lng, acc: Math.round(L.acc || 0), ts: L.ts, net: { type: net.type, level: net.level, gen: net.gen || '' }, gps: S.geoStatus === 'off' ? 'off' : (S.geoStatus === 'denied' ? 'denied' : (S.geoStatus === 'nosignal' ? 'nosignal' : 'ok')), ev: 'beat' })
+      .then(function (r) {
+        if (r.ok) { S.pubFails = 0; S.lastOkAt = Date.now(); }
+        else if (r.status === 409) { S.sharing = false; refreshState(); }
+        else S.pubFails++;
+        renderStatus();
+      })
+      .catch(function () { S.pubFails++; renderStatus(); });
   }
 
-  // ---------- taklif / rozilik (loveLinks) ----------
+  // ---------- ulashishni yoqish: muddat tanlash, ruxsatlar, fon xizmati ----------
+  function chooseDuration() {
+    return new Promise(function (resolve) {
+      var done = false;
+      function fin(v) { if (done) return; done = true; resolve(v); }
+      openSheet(function (sh, api) {
+        var oc = api.close; api.close = function () { oc(); fin(null); };
+        sh.appendChild(h('div', 'pldn-love-h', '📡 ' + T('Joylashuvni qancha muddatga ulashasiz?', 'На какой срок передавать местоположение?')));
+        sh.appendChild(h('div', 'pldn-love-t', peerLabel() + T(" joylashuvingizni ko'radi. Muddat tugagach ulashish o'zi to'xtaydi, sherigingizga ham xabar boradi. Istalgan vaqtda qo'lda to'xtatishingiz mumkin.", ' увидит ваше местоположение. По истечении срока передача сама остановится, партнёру придёт уведомление. Остановить можно в любой момент.')));
+        [[15 * 60000, '15 daqiqa', '15 минут'], [3600000, '1 soat', '1 час'], [8 * 3600000, '8 soat', '8 часов'], [0, "Men to'xtatgunimcha", 'Пока не остановлю']].forEach(function (o) {
+          sh.appendChild(btn(T(o[1], o[2]), 'wide' + (o[0] ? '' : ' sec'), function () { oc(); fin(o[0]); }));
+        });
+        sh.appendChild(btn(T('Bekor qilish', 'Отмена'), 'wide sec', function () { api.close(); }));
+      });
+    });
+  }
+  function setupSheet(B, forced) {
+    return new Promise(function (resolve) {
+      var needBg = false, needBat = false, skipK = 'pldn_love_setup_skip', skipAt = 0;
+      try { needBg = !B.hasBg(); needBat = !B.batteryOk(); } catch (_) {}
+      try { skipAt = parseInt(localStorage.getItem(skipK) || '0', 10) || 0; } catch (_) {}
+      if ((!needBg && !needBat) || (!forced && Date.now() - skipAt < 3 * 86400000)) return resolve();
+      var done = false; function fin() { if (done) return; done = true; resolve(); }
+      openSheet(function (sh, api) {
+        var oc = api.close; api.close = function () { oc(); fin(); };
+        sh.appendChild(h('div', 'pldn-love-h', '⚙️ ' + T("Ilova yopiq bo'lsa ham ishlashi uchun", 'Чтобы работало и при закрытом приложении')));
+        sh.appendChild(h('div', 'pldn-love-t', T("Telefon tejash rejimida joylashuv xizmatini to'xtatib qo'yishi mumkin. Quyidagi sozlamalar joylashuv uzluksiz yuborilishini ta'minlaydi.", 'Телефон в режиме экономии может остановить службу местоположения. Эти настройки обеспечат непрерывную передачу.')));
+        if (needBg) {
+          sh.appendChild(h('div', 'pldn-love-t', '1) ' + T("Joylashuv ruxsatini «Har doim ruxsat» ga o'tkazing.", 'Разрешите доступ к местоположению «Всегда».')));
+          sh.appendChild(btn(T('Ruxsat berish', 'Разрешить'), 'wide', function () { try { B.askBg(); } catch (_) {} }));
+          sh.appendChild(btn(T('Ilova sozlamalarini ochish', 'Открыть настройки приложения'), 'wide sec', function () { try { B.openAppSettings(); } catch (_) {} }));
+        }
+        if (needBat) {
+          sh.appendChild(h('div', 'pldn-love-t', (needBg ? '2) ' : '1) ') + T("Batareya sozlamasida PLDN uchun cheklovni o'chiring (cheklovsiz).", 'В настройках батареи снимите ограничения для PLDN (без ограничений).')));
+          sh.appendChild(btn(T('Batareya sozlamasini ochish', 'Открыть настройки батареи'), 'wide', function () { try { B.openBattery(); } catch (_) {} }));
+        }
+        sh.appendChild(btn(T('Davom etish', 'Продолжить'), 'wide pink', function () { try { localStorage.setItem(skipK, String(Date.now())); } catch (_) {} api.close(); }));
+      });
+    });
+  }
+  async function startSharing() {
+    if (S.state !== 'on' || S.busy) return;
+    var B = loveBridge();
+    var dur = await chooseDuration();
+    if (dur === null || S.state !== 'on') return;
+    S.busy = true; renderLink();
+    try {
+      if (B) {
+        if (!B.hasFine()) { try { B.askFine(); } catch (_) {} var i; for (i = 0; i < 60 && !B.hasFine(); i++) await sleep(500); }
+        if (!B.hasFine()) { toast(T('Joylashuv ruxsati berilmadi', 'Разрешение на местоположение не выдано')); S.busy = false; renderLink(); return; }
+        await setupSheet(B, false);
+      }
+      var r = await lApi('/share/start', 'POST', { dur: dur });
+      if (!r.ok) { toast(T("Ulashishni boshlab bo'lmadi, qayta urinib ko'ring", 'Не удалось начать передачу, повторите')); S.busy = false; renderLink(); return; }
+      S.skew = r.j.now - Date.now();
+      S.mine = { sharing: true, state: 'live', reason: '', startedAt: r.j.now, until: r.j.until || 0, durMs: r.j.durMs || 0, lostAt: 0 };
+      S.sharing = true; S.native = false; S.lastPubAt = 0; S.lastPubLoc = null; S.pubFails = 0;
+      if (B) {
+        var res = ''; try { res = B.start(JSON.stringify({ base: API, key: r.j.key, until: r.j.until || 0 })); } catch (_) { res = 'err'; }
+        S.native = (res === 'ok');
+        if (!S.native) toast(T("Fon xizmati ishga tushmadi: joylashuv faqat ilova ochiq paytda yuboriladi", 'Фоновая служба не запустилась: местоположение передаётся только при открытом приложении'));
+      }
+      await startGeo(); maybePublish(true);
+    } catch (e) { toast((e && e.code === 'net') ? T("Serverga ulanib bo'lmadi (internet?)", 'Не удалось подключиться к серверу (интернет?)') : T('Xatolik yuz berdi', 'Произошла ошибка')); }
+    S.busy = false; renderAll();
+  }
+  async function stopSharing() {
+    if (S.busy) return; S.busy = true; renderLink();
+    var ok = false;
+    try { var r = await lApi('/share/stop', 'POST', {}); ok = r.ok; } catch (_) {}
+    if (!ok) { S.pendingStop = true; toast(T("Internet yo'q: to'xtatish serverga aloqa qaytgach yetib boradi", 'Нет интернета: остановка дойдёт до сервера, когда появится связь')); }
+    var B = loveBridge(); if (B) { try { B.stop(); } catch (_) {} }
+    S.sharing = false; S.native = false;
+    if (S.mine) { S.mine.sharing = false; S.mine.state = 'stopped'; S.mine.reason = 'manual'; }
+    S.busy = false; renderAll();
+  }
+  // fon xizmati holatini server holatiga moslash (ilova qayta ochilganda, muddat tugaganda, boshqa qurilmadan to'xtatilganda)
+  async function syncNative() {
+    var B = loveBridge(); if (!B || !S.uid || resuming) return;
+    var run = false; try { run = !!B.running(); } catch (_) {}
+    if (S.sharing && !run) {
+      if (S.mine && S.mine.until && srvNow() >= S.mine.until - 2000) return; // muddat tugagan, qayta boshlamaymiz
+      resuming = true;
+      try {
+        var r = await lApi('/share/start', 'POST', { resume: true });
+        if (r.ok && r.j.key && r.j.resumed) {
+          var res = B.start(JSON.stringify({ base: API, key: r.j.key, until: r.j.until || 0 }));
+          S.native = (res === 'ok');
+        }
+      } catch (_) {}
+      resuming = false; renderLink(); renderStatus();
+    } else if (!S.sharing && run) { try { B.stop(); } catch (_) {} S.native = false; }
+    else S.native = !!(S.sharing && run);
+  }
+
+  // ---------- taklif / rozilik (server) ----------
   async function sendOffer(username) {
     if (!fbDb || !S.uid) return T('Avval hisobga kiring', 'Сначала войдите в аккаунт');
     var snap = await fbDb.collection('users').where('username', '==', username).limit(1).get();
     if (snap.empty) return T('Bunday foydalanuvchi topilmadi', 'Пользователь не найден');
     var doc = snap.docs[0];
     if (doc.id === S.uid) return T('Bu sizning hisobingiz', 'Это ваш аккаунт');
-    var id = P.linkId(S.uid, doc.id), ref = fbDb.collection('loveLinks').doc(id), cur = await ref.get();
-    if (cur.exists) {
-      var v = cur.data() || {};
-      if (v.status === 'pending' || v.status === 'accepted') return T('Bu foydalanuvchi bilan allaqachon bog‘langansiz', 'Вы уже связаны с этим пользователем');
-      await ref.update({ by: S.uid, status: 'pending', endedBy: firebase.firestore.FieldValue.delete(), updatedAt: serverTs() });
-    } else {
-      await ref.set({ members: [S.uid, doc.id], by: S.uid, status: 'pending', at: serverTs(), updatedAt: serverTs() });
+    var r = await lApi('/offer', 'POST', { peer: doc.id });
+    if (!r.ok) {
+      if (r.status === 409) return (r.j && r.j.error === 'busy') ? T('Siz yoki u boshqa kishi bilan Sevgi rejimida', 'Вы или он(а) уже в режиме любви с другим человеком') : T('Bu foydalanuvchi bilan allaqachon bog‘langansiz', 'Вы уже связаны с этим пользователем');
+      if (r.status === 403) return T("Bu foydalanuvchiga taklif yuborib bo'lmaydi", 'Нельзя отправить предложение этому пользователю');
+      return T("Taklif yuborilmadi, qayta urinib ko'ring", 'Предложение не отправлено, повторите');
     }
     toast('✅ ' + T('Taklif yuborildi', 'Предложение отправлено'));
+    await refreshState();
     return '';
   }
   async function setLinkStatus(patch) {
     if (!S.link || S.busy) return;
     S.busy = true;
     try {
-      var data = { updatedAt: serverTs() }; Object.keys(patch).forEach(function (k) { data[k] = patch[k]; });
-      await fbDb.collection('loveLinks').doc(S.link.id).update(data);
-    } catch (e) { alert((typeof fbErrMsg === 'function') ? fbErrMsg(e) : String(e && e.message || e)); }
+      var r = await lApi('/link', 'POST', { status: patch.status });
+      if (!r.ok) alert(T("Amal bajarilmadi, qayta urinib ko'ring", 'Действие не выполнено, повторите'));
+      await refreshState();
+    } catch (e) { alert((e && e.code === 'net') ? T("Serverga ulanib bo'lmadi", 'Не удалось подключиться к серверу') : String((e && e.message) || e)); }
     S.busy = false;
   }
-
   function loadPeerProfile(uid) {
     if (!uid || !fbDb) return;
     fbDb.collection('users').doc(uid).get().then(function (s) {
@@ -16887,75 +17146,114 @@ async function fbOpenChat(info, ensure) {
       renderAll();
     }).catch(function () {});
   }
-  function listenPeerLoc(uid) {
-    listenHistDel(uid);
-    if (peerUnsub && peerUnsubUid === uid) return;
-    if (peerUnsub) { try { peerUnsub(); } catch (_) {} peerUnsub = null; peerUnsubUid = ''; }
-    if (!uid) return;
-    peerUnsubUid = uid;
-    peerUnsub = fbDb.collection('loveLoc').doc(uid).onSnapshot(function (snap) {
-      S.peerDoc = snap.exists ? snap.data() : null;
-      var live = !!(S.peerDoc && S.peerDoc.sharing !== false && typeof S.peerDoc.lat === 'number');
-      if (S.peerWasLive && S.peerDoc && S.peerDoc.sharing === false) toast(T("Foydalanuvchi joylashuv ulashishni to'xtatdi", 'Пользователь остановил передачу местоположения'));
-      S.peerWasLive = live;
-      renderCards(); renderStatus(); syncMarkers();
-    }, function (e) { S.linkErr = (e && e.code) || 'error'; renderStatus(); });
-  }
 
-  function onLinks(snap) {
+  // ---------- server holati va jonli yangilanishlar (WebSocket) ----------
+  function linkItem(v) { return v ? { id: v.id, status: v.status, by: v.by, endedBy: v.endedBy || '', peer: v.peer || '', ms: v.updatedAt || 0 } : null; }
+  function applyState(st) {
     S.linkErr = '';
-    var best = null;
-    snap.forEach(function (d) {
-      var v = d.data() || {};
-      if (!v.status || !Array.isArray(v.members)) return;
-      var ms = v.updatedAt && v.updatedAt.toMillis ? v.updatedAt.toMillis() : 0;
-      var it = { id: d.id, status: v.status, by: v.by, endedBy: v.endedBy || '', peer: v.members.filter(function (u) { return u !== S.uid; })[0] || '', ms: ms, live: (v.status === 'pending' || v.status === 'accepted') ? 1 : 0 };
-      if (!best || it.live > best.live || (it.live === best.live && it.ms > best.ms)) best = it;
-    });
-    var prev = S.state, next = 'none', lastEnd = null;
-    if (best) {
-      if (best.status === 'accepted') next = 'on';
-      else if (best.status === 'pending') next = best.by === S.uid ? 'out' : 'in';
-      else lastEnd = best;
-    }
-    var peerChanged = !best || S.peer.uid !== best.peer;
+    if (st.now) S.skew = st.now - Date.now();
+    var best = linkItem(st.link), lastEnd = best ? null : linkItem(st.lastEnd);
+    var prev = S.state, next = 'none';
+    if (best) { if (best.status === 'accepted') next = 'on'; else if (best.status === 'pending') next = best.by === S.uid ? 'out' : 'in'; }
+    var peerUid = best ? best.peer : '', peerChanged = S.peer.uid !== peerUid;
     S.link = best; S.state = next; S.lastEnd = lastEnd;
-    if (peerChanged) { S.peer = { uid: best ? best.peer : '', name: '', username: '' }; S.peerDoc = null; S.peerWasLive = false; if (best) loadPeerProfile(best.peer); }
+    if (peerChanged) { S.peer = { uid: peerUid, name: '', username: '' }; S.peerWasLive = false; S.histLoadedFor = ''; if (peerUid) loadPeerProfile(peerUid); }
     if (S.linkReady) {
       if (prev === 'none' && next === 'in') toast('❤️ ' + peerLabel() + T(' sizga Sevgi rejimini taklif qildi', ' предлагает вам режим любви'));
       else if (prev === 'out' && next === 'on') toast('❤️ ' + peerLabel() + T(' taklifni qabul qildi', ' принял(а) предложение'));
       else if (prev === 'out' && next === 'none' && lastEnd && lastEnd.status === 'declined') toast(peerLabel() + T(' taklifni rad etdi', ' отклонил(а) предложение'));
       else if (prev === 'on' && next === 'none' && lastEnd && lastEnd.endedBy && lastEnd.endedBy !== S.uid) toast(T("Foydalanuvchi joylashuv ulashishni to'xtatdi", 'Пользователь остановил передачу местоположения'));
     }
-    if (next === 'on') listenPeerLoc(S.peer.uid);
-    else {
-      listenPeerLoc('');
-      if (prev === 'on') { S.sharing = false; ownLocDelete(); }
-      S.peerDoc = null; S.peerWasLive = false;
-    }
-    if (!S.linkReady) {
-      S.linkReady = true;
-      if (next !== 'on') fbDb.collection('loveLoc').doc(S.uid).get().then(function (s) { if (s.exists && S.state !== 'on') ownLocDelete(); }).catch(function () {});
-    }
+    S.linkReady = true;
+    S.mine = st.mine || null;
+    S.theirs = next === 'on' ? (st.theirs || null) : null;
+    S.peerLoc = next === 'on' ? (st.peerLoc || null) : null;
+    S.sharing = !!(S.mine && S.mine.sharing) && next === 'on';
+    if (!S.sharing) S.native = false;
+    if (next === 'on') {
+      if (S.histLoadedFor !== S.peer.uid) { S.histLoadedFor = S.peer.uid; loadPeerHist().catch(function () { S.histLoadedFor = ''; }); }
+    } else if (prev === 'on' || peerChanged) { S.showMe = false; setHist(false, []); }
+    if (S.sharing) startGeo();
+    syncNative();
     renderAll();
+  }
+  async function refreshState() {
+    if (!S.uid || stateBusy) return;
+    stateBusy = true;
+    try {
+      if (S.pendingStop) { try { var rs = await lApi('/share/stop', 'POST', {}); if (rs.ok) S.pendingStop = false; } catch (_) {} }
+      var r = await lApi('/state');
+      if (r.ok) applyState(r.j); else { S.linkErr = 'http' + r.status; S.linkReady = true; renderStatus(); }
+    } catch (e) { S.linkErr = (e && e.code === 'net') ? 'net' : 'err'; S.linkReady = true; renderStatus(); }
+    stateBusy = false;
+  }
+  function peerTransition(was, now) {
+    if (!S.linkReady || !now) return;
+    var a = !!(was && was.sharing), b = !!now.sharing;
+    if (a && !b) {
+      if (now.reason === 'expired') toast(T('Joylashuv ulashish muddati tugadi', 'Срок передачи местоположения истёк'));
+      else if (now.reason !== 'link') toast(T("Foydalanuvchi joylashuv ulashishni to'xtatdi", 'Пользователь остановил передачу местоположения'));
+    } else if (!a && b) {
+      toast('❤️ ' + peerLabel() + T(' joylashuvini ulashdi', ' делится местоположением') + (now.until ? ' · ' + dayClock(now.until) + T(' gacha', '') : ''));
+    } else if (a && b && was.state === 'live' && now.state === 'lost') toast('⚠️ ' + peerLabel() + T(': aloqa uzildi', ': связь потеряна'));
+    else if (a && b && was.state === 'lost' && now.state === 'live') toast('✅ ' + peerLabel() + T(': aloqa tiklandi', ': связь восстановлена'));
+  }
+  function onWs(m) {
+    if (!m || !m.t) return;
+    if (m.t === 'link') { refreshState(); return; }
+    if (m.t === 'peer') {
+      if (S.state !== 'on') { refreshState(); return; }
+      var was = S.theirs; S.theirs = m.share || null; S.peerLoc = m.loc || null; if (m.now) S.skew = m.now - Date.now();
+      peerTransition(was, S.theirs);
+      renderCards(); renderStatus(); syncMarkers();
+      if (S.theirs && S.theirs.sharing) refreshPeerPath(false);
+      return;
+    }
+    if (m.t === 'me') {
+      var wasSh = S.sharing; S.mine = m.share || null; S.sharing = !!(S.mine && S.mine.sharing) && S.state === 'on';
+      if (wasSh && !S.sharing && S.mine && S.mine.reason === 'expired') toast(T("Muddat tugadi, joylashuv ulashish to'xtatildi", 'Срок истёк, передача остановлена'));
+      syncNative(); renderLink(); renderCards(); renderStatus();
+      return;
+    }
+    if (m.t === 'histdel') { setHist(false, []); toast('🗑 ' + peerLabel() + T(" yo'l tarixini o'chirdi", ': история пути удалена')); }
+  }
+  function schedWs() {
+    if (wsTimer || !S.uid) return;
+    wsTry++; wsTimer = setTimeout(function () { wsTimer = 0; connectWs(); }, Math.min(30000, 1000 * Math.pow(2, Math.min(wsTry, 5))));
+  }
+  async function connectWs() {
+    if (ws || !S.uid || typeof WebSocket === 'undefined') return;
+    var u = (typeof fbAuth !== 'undefined' && fbAuth) ? fbAuth.currentUser : null; if (!u) return;
+    var tk; try { tk = await u.getIdToken(); } catch (_) { schedWs(); return; }
+    if (ws || !S.uid) return;
+    var sock;
+    try { sock = new WebSocket(WSU + '?token=' + encodeURIComponent(tk)); } catch (_) { schedWs(); return; }
+    ws = sock;
+    sock.onopen = function () { wsTry = 0; refreshState(); };
+    sock.onmessage = function (ev) { var m = null; try { m = JSON.parse(ev.data); } catch (_) { return; } onWs(m); };
+    sock.onclose = function () { if (ws === sock) ws = null; schedWs(); };
+    sock.onerror = function () { try { sock.close(); } catch (_) {} };
+  }
+  function closeWs() {
+    if (wsTimer) { clearTimeout(wsTimer); wsTimer = 0; }
+    var s = ws; ws = null; wsTry = 0;
+    if (s) { try { s.onclose = null; s.close(); } catch (_) {} }
   }
 
   function startFor(uid) {
     if (!fbDb || S.uid === uid) return;
-    stopAll(); S.uid = uid; loadPlaces(); loadHist();
-    linkUnsub = fbDb.collection('loveLinks').where('members', 'array-contains', uid).onSnapshot(onLinks, function (e) {
-      S.linkErr = (e && e.code) || 'error'; S.linkReady = true; renderStatus();
-    });
-    renderPlaces();
+    stopAll(); S.uid = uid; loadPlaces();
+    try { var k = rangeKey(), v = k ? localStorage.getItem(k) : ''; if (v === 'today' || v === '7d' || v === 'all') S.range = v; } catch (_) {}
+    connectWs(); refreshState(); renderPlaces();
   }
   function stopAll() {
-    if (linkUnsub) { try { linkUnsub(); } catch (_) {} linkUnsub = null; }
-    listenPeerLoc('');
-    stopGeo();
+    var B = loveBridge(); if (B && S.sharing) { try { B.stop(); } catch (_) {} }
+    closeWs(); stopGeo();
     S.uid = ''; S.link = null; S.state = 'none'; S.lastEnd = null; S.linkReady = false; S.linkErr = '';
-    S.peer = { uid: '', name: '', username: '' }; S.peerDoc = null; S.peerWasLive = false;
-    S.myLoc = null; S.sharing = false; S.centered = false; S.places = []; S.geoStatus = '';
-    S.hist = []; S.peerHist = []; S.showMe = false; S.showPeer = false; S.lastHistUp = 0; S.lastHistLoc = null;
+    S.peer = { uid: '', name: '', username: '' }; S.peerWasLive = false; S.mine = null; S.theirs = null; S.peerLoc = null;
+    S.myLoc = null; S.myNet = null; S.sharing = false; S.native = false; S.centered = false; S.places = []; S.geoStatus = ''; S.busy = false; S.pendingStop = false;
+    S.hist = []; S.peerHist = []; S.mySegs = []; S.peerSegs = []; S.myStops = []; S.peerStops = []; S.myStopMk = []; S.peerStopMk = [];
+    S.showMe = false; S.showPeer = true; S.histLoadedFor = '';
     renderAll();
   }
 
@@ -16963,7 +17261,7 @@ async function fbOpenChat(info, ensure) {
   function openLove() {
     buildMap();
     goToScreen('pldnLoveScreen');
-    cleanServerHist(false);
+    refreshState(); connectWs();
     updateRow(); renderAll();
     startGeo();
     var apply = function () {
@@ -16986,11 +17284,24 @@ async function fbOpenChat(info, ensure) {
   window.addEventListener('offline', function () { S.online = false; renderStatus(); });
   window.addEventListener('online', function () {
     S.online = true; renderStatus();
+    if (S.uid) { connectWs(); refreshState(); }
     if (S.sharing) { toast(T('Internet aloqasi tiklandi. Joylashuv yangilanishi davom etmoqda', 'Подключение к интернету восстановлено. Обновление местоположения продолжается')); }
   });
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible' && S.uid) { connectWs(); refreshState(); }
+  });
   setInterval(function () {
-    if (scr.classList.contains('active')) { renderCards(); renderStatus(); syncMarkers(); }
-    else if (!S.sharing && geoWatch !== null) stopGeo();
+    tick++;
+    var B = loveBridge();
+    if (S.uid) { S.myNet = myNetNow(); if (B && S.sharing) { try { S.native = !!B.running(); } catch (_) {} } }
+    if (S.sharing && !S.native) maybePublish(false);
+    if (scr.classList.contains('active')) {
+      renderCards(); renderStatus(); syncMarkers();
+      if (S.sharing && S.state === 'on') renderLink();
+      if (S.state === 'on') refreshPeerPath(false);
+    } else if (!S.sharing && geoWatch !== null) stopGeo();
+    if (S.uid && (!ws || ws.readyState !== 1)) { if (tick % 4 === 0) { connectWs(); refreshState(); } }
+    else if (S.uid && tick % 12 === 0 && scr.classList.contains('active')) refreshState();
   }, 5000);
 
   if (typeof fbAuth !== 'undefined' && fbAuth && fbDb) {
