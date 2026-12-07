@@ -1,4 +1,4 @@
-# PLDN-FAYL: build-apk.yml | versiya: love-bg-1.0 | satr: 181 | 28-noy-2026
+# PLDN-FAYL: build-apk.yml | versiya: sos-1.0 | satr: 197 | 5-dek-2026
 name: Build APK
 
 on:
@@ -86,7 +86,7 @@ jobs:
           MAINACT=$(find android/app/src/main/java -name MainActivity.java)
           PKG=$(grep applicationId android/app/build.gradle | head -1 | sed -E 's/.*"(.*)".*/\1/')
           cat native/MainActivity.txt | sed "s/__PKG__/$PKG/" > "$MAINACT"
-     
+
       - name: Add PLDN Start wake service (permissions, service, Vosk)
         run: |
           PKG=$(grep applicationId android/app/build.gradle | head -1 | sed -E 's/.*"(.*)".*/\1/')
@@ -120,6 +120,24 @@ jobs:
           sed -i 's#</manifest>#<uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />\n<uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />\n<uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
           sed -i "s#</application>#<service android:name=\"$PKG.PldnLoveService\" android:exported=\"false\" android:foregroundServiceType=\"location\" />\n</application>#" android/app/src/main/AndroidManifest.xml
           grep -n "PldnLoveService\|BACKGROUND_LOCATION\|FOREGROUND_SERVICE_LOCATION" android/app/src/main/AndroidManifest.xml
+
+      - name: Add SOS (voice SOS, retry queue, contacts, spoken code)
+        run: |
+          PKG=$(grep applicationId android/app/build.gradle | head -1 | sed -E 's/.*"(.*)".*/\1/')
+          MAINACT=$(find android/app/src/main/java -name MainActivity.java)
+          JAVADIR=$(dirname "$MAINACT")
+          for F in PldnSos PldnSosService PldnSosBridge PldnLockX; do
+            sed "s/__PKG__/$PKG/" native/$F.java > "$JAVADIR/$F.java"
+          done
+          sed -i 's#</manifest>#<uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />\n<uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
+          sed -i "s#</application>#<service android:name=\"$PKG.PldnSosService\" android:exported=\"false\" android:foregroundServiceType=\"microphone|location|dataSync\" />\n</application>#" android/app/src/main/AndroidManifest.xml
+          sed -i '/addJavascriptInterface(pldnLove, "PldnLove");/a\        getBridge().getWebView().addJavascriptInterface(new PldnSosBridge(MainActivity.this), "PldnSos");' "$MAINACT"
+          sed -i 's#i.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 4);#i.putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 5); i.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L); i.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L); i.putExtra(android.speech.RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L);#' "$MAINACT"
+          grep -q 'new PldnSosBridge(MainActivity.this)' "$MAINACT" || { echo "XATO: PldnSosBridge MainActivity ga ulanmadi"; exit 1; }
+          grep -q 'COMPLETE_SILENCE_LENGTH_MILLIS' "$MAINACT" || { echo "XATO: tinglash sukunati sozlamasi qo'shilmadi"; exit 1; }
+          grep -q 'FOREGROUND_SERVICE_LOCATION' android/app/src/main/AndroidManifest.xml || { echo "XATO: FOREGROUND_SERVICE_LOCATION yo'q"; exit 1; }
+          grep -q 'FOREGROUND_SERVICE_DATA_SYNC' android/app/src/main/AndroidManifest.xml || { echo "XATO: FOREGROUND_SERVICE_DATA_SYNC yo'q"; exit 1; }
+          grep -n "PldnSosService\|CHANGE_NETWORK_STATE" android/app/src/main/AndroidManifest.xml
 
       - name: Sync Capacitor
         run: npx cap sync android
@@ -177,5 +195,3 @@ jobs:
           git add index.html changelog.txt
           git commit -m "Version $VERSION_CODE [skip ci]" || exit 0
           git push origin HEAD:main || (git fetch origin main && git rebase origin/main && git push origin HEAD:main) || true
-
-          
