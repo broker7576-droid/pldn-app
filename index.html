@@ -1,5 +1,5 @@
 <!-- VERSION: 291 -->
-<!-- PLDN-FAYL: index.html | versiya: pick-v1.0 | satr: 25088 | 9-dek-2026 -->
+<!-- PLDN-FAYL: index.html | versiya: pick-v1.1 | satr: 25098 | 9-dek-2026 -->
 <!DOCTYPE html>
 <html lang="uz">
 <head>
@@ -24083,16 +24083,25 @@ var PLDNBattModel = (function () {
   function withSlots(fid, code, go) {
     var names = slotsOf(code), picks = loadPicks(fid);
     if (!names.length || names.every(function (n) { return picks[n]; })) return go();
+    var isNum = function (n) { return /^\d+$/.test(n); };
+    if (!PK && names.every(isNum)) {
+      var rd0 = root ? root.style.display : '', mx = Math.max.apply(null, names.map(Number));
+      if (root) root.style.display = 'none';
+      toast(T('Funksiya ' + mx + ' ta joy so\u2018raydi: ilovada tanlang, keyin Boshlash', 'Функция просит мест: ' + mx + '. Выберите в приложении, затем «Начать»'), 5000);
+      var back0 = function (ok) { if (root) root.style.display = rd0; if (ok) go(); };
+      startPicker({ key: fid, need: mx, onDone: function () { var p2 = loadPicks(fid); if (names.every(function (n) { return p2[n]; })) back0(true); else { back0(false); toast(T('Yetarli joy tanlanmadi (' + mx + ' ta kerak)', 'Выбрано недостаточно мест (нужно ' + mx + ')')); } }, onCancel: function () { back0(false); } });
+      return;
+    }
     var rd = root ? root.style.display : '';
     if (root) root.style.display = 'none';
     toast(T('Funksiyani ilovaning qayeriga ulashni tanlang', 'Выберите, куда в приложении подключить функцию'));
     pickFlow(fid, names, function (ok) { if (root) root.style.display = rd; if (ok) go(); });
   }
 
-  // ---------- DUMALOQ TANLAGICH (pick-v1.0) ----------
-  // Ilova oddiy ochiq turadi, ustida surib yuriladigan dumaloq. Belgilash rejimida oddiy bosish = tanlash (raqam beriladi),
-  // bosib turish = tugma o'z menyusini ochadi (ichidagilar ham tanlanadi). Tanlovlar picks['1'], picks['2'] ... sifatida saqlanadi
-  // va kodda '@1', '@2' deb ishlatiladi.
+  // ---------- DUMALOQ TANLAGICH (pick-v1.1) ----------
+  // Ilova oddiy ochiq turadi, ustida surib yuriladigan dumaloq. Belgilash rejimida ilovaning HECH QANDAY tugmasi ishlamaydi:
+  // har qanday bosish faqat tanlaydi (raqam beriladi), ichiga kirib ketmaydi. Ichiga kirish uchun dumaloqdagi ✕ bilan belgilashni
+  // o'chirib, kirib, yana Belgilash bosiladi. Tanlovlar picks['1'], picks['2'] ... sifatida saqlanadi va kodda '@1', '@2' deb ishlatiladi.
   var PK = null;
   function numKeys(p) { return Object.keys(p).filter(function (k) { return /^\d+$/.test(k); }).sort(function (a, b) { return a - b; }); }
   function getSel(fid) { var p = loadPicks(fid); return numKeys(p).map(function (k) { return p[k]; }); }
@@ -24126,7 +24135,7 @@ var PLDNBattModel = (function () {
     function upd() {
       circle.innerHTML = ''; circle.className = 'pfn-pkc' + (mode ? ' x' : '');
       circle.appendChild(document.createTextNode(mode ? '\u2715' : '\uD83C\uDFAF'));
-      if (list.length) circle.appendChild(h('span', { cls: 'n', text: String(list.length) }));
+      if (list.length || o.need) circle.appendChild(h('span', { cls: 'n', text: list.length + (o.need ? '/' + o.need : '') }));
     }
     function draw() {
       layer.innerHTML = '';
@@ -24145,7 +24154,7 @@ var PLDNBattModel = (function () {
     function mbtn(cls, ic, label, fn) { return h('div', { cls: 'pfn-pkb ' + cls, onclick: function (e) { e.preventDefault(); e.stopPropagation(); fn(); } }, h('i', { text: ic }), h('span', { text: label })); }
     function showMenu() {
       menu.innerHTML = '';
-      menu.appendChild(mbtn('', '\uD83C\uDFAF', T('Belgilash', 'Выбрать'), function () { mode = 'sel'; hideMenu(); upd(); draw(); toast(T('Tugmalarni bosing: raqam beriladi. Bosib turganda ochiladiganlar odatdagidek ochiladi. \u2715 — menyuga qaytish', 'Нажимайте элементы: им даются номера. Долгое нажатие открывает меню как обычно. \u2715 — назад в меню'), 4200); }));
+      menu.appendChild(mbtn('', '\uD83C\uDFAF', T('Belgilash', 'Выбрать'), function () { mode = 'sel'; hideMenu(); upd(); draw(); toast(T('Bosing: faqat tanlanadi, ichiga kirmaydi. Ichiga kirish uchun \u2715 bosib belgilashni o\u2018chiring', 'Нажимайте: только выбор, внутрь не заходит. Чтобы зайти — нажмите \u2715 и выключите выбор'), 4500); }));
       menu.appendChild(mbtn('', '\u2713', T('Tayyor', 'Готово'), function () { persist(); hideMenu(); toast(list.length + T(' ta joy saqlandi', ' мест сохранено')); }));
       menu.appendChild(mbtn('', '\u25B6', T('Boshlash', 'Начать'), function () { persist(); var l = list.slice(); finish(); if (o.onDone) o.onDone(l); }));
       if (list.length) menu.appendChild(mbtn('gray', '\uD83D\uDDD1', T('O\u2018chirish', 'Удалить'), function () { mode = 'del'; hideMenu(); upd(); draw(); toast(T('O\u2018chirmoqchi bo\u2018lgan raqamni bosing', 'Нажмите номер, который нужно удалить')); }));
@@ -24165,13 +24174,13 @@ var PLDNBattModel = (function () {
       list.push({ sel: s, desc: describeEl(el) }); persist(); upd(); draw();
       try { if (navigator.vibrate) navigator.vibrate(15); } catch (_) {}
     }
-    function onDown() { pdTime = Date.now(); }
-    function onClick(e) {
-      if (mode !== 'sel') return;
+    var BLK = ['pointerdown', 'pointerup', 'pointermove', 'mousedown', 'mouseup', 'mousemove', 'touchstart', 'touchend', 'touchmove', 'click', 'dblclick', 'contextmenu'];
+    function onBlock(e) {
+      if (!mode) return;
       var t = e.target; if (inUi(t)) return;
-      if (Date.now() - pdTime > 450) return; // bosib turish: ilovaning o'z amali (menyu ochiladi)
-      e.preventDefault(); e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-      pickEl(t);
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation(); e.stopPropagation();
+      if (e.type === 'click') { e.preventDefault(); if (mode === 'sel') pickEl(t); }
+      else if (e.type === 'contextmenu' || e.type === 'dblclick') e.preventDefault();
     }
     function onScroll() { if (raf) return; raf = requestAnimationFrame(function () { raf = 0; draw(); }); }
     circle.addEventListener('pointerdown', function (e) { try { circle.setPointerCapture(e.pointerId); } catch (_) {} dr = { x: e.clientX, y: e.clientY, l: circle.offsetLeft, t: circle.offsetTop, m: false }; e.preventDefault(); e.stopPropagation(); });
@@ -24186,12 +24195,12 @@ var PLDNBattModel = (function () {
       if (mode) { exitMode(); showMenu(); } else if (menuOn) hideMenu(); else showMenu();
     });
     circle.addEventListener('pointercancel', function () { dr = null; });
-    document.addEventListener('pointerdown', onDown, true); document.addEventListener('click', onClick, true);
+    BLK.forEach(function (n) { window.addEventListener(n, onBlock, true); });
     window.addEventListener('scroll', onScroll, true); window.addEventListener('resize', onScroll);
     tmr = setInterval(draw, 300);
     function finish() {
       clearInterval(tmr); if (raf) cancelAnimationFrame(raf);
-      document.removeEventListener('pointerdown', onDown, true); document.removeEventListener('click', onClick, true);
+      BLK.forEach(function (n) { window.removeEventListener(n, onBlock, true); });
       window.removeEventListener('scroll', onScroll, true); window.removeEventListener('resize', onScroll);
       layer.remove(); circle.remove(); menu.remove(); PK = null;
     }
@@ -24354,7 +24363,7 @@ var PLDNBattModel = (function () {
   }
   function confirmPatch(fid, ops) {
     var old = document.getElementById('pfnCfm'); if (old) old.remove();
-    var n = Object.keys(ops).length, left = 10, done = false, tm;
+    var n = Object.keys(ops).length, left = 30, done = false, tm;
     var tx = h('div', { css: 'flex:1;line-height:1.3' });
     function draw() { tx.textContent = T(n + ' ta o\u2018zgarish qo\u2018llandi. Qoldirasizmi? (' + left + ' s)', 'Применено изменений: ' + n + '. Оставить? (' + left + ' с)'); }
     function end(keep) {
@@ -24443,6 +24452,7 @@ var PLDNBattModel = (function () {
       o.test ? h('span', {}, T('Xatolar: ', 'Ошибки: '), cnt) : null);
     var el = h('div', { id: 'pfnRun' }, bar, errBox, fr);
     document.body.appendChild(el); applyLay(el, o.layout);
+    if (o.test && !/<\s*(?:html|body|div|button|canvas|svg|script|style)\b/i.test(o.code) && /PLDN\s*\.\s*(?:ui|robot)\s*\./.test(o.code)) el.classList.add('peek');
     var r = { el: el, o: o, errs: errs, t0: Date.now(), ui: {}, tset: tset, slotset: slotset, addErr: addErr, nops: 0, edit: false, layBar: null };
     function reply(id, v) { try { fr.contentWindow.postMessage({ t: 'res', id: id, v: v }, '*'); } catch (_) {} }
     function used() { var p = sp(o.fid), tot = 0; for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(p) === 0) tot += (localStorage.getItem(k) || '').length; } return tot; }
