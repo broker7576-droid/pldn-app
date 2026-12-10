@@ -1,5 +1,5 @@
-<!-- VERSION: 293 -->
-<!-- PLDN-FAYL: index.html | versiya: pick-v1.4 | satr: 25341 | 9-dek-2026 -->
+<!-- VERSION: 291 -->
+<!-- PLDN-FAYL: index.html | versiya: pick-v1.5 | satr: 25512 | 9-dek-2026 -->
 <!DOCTYPE html>
 <html lang="uz">
 <head>
@@ -23946,6 +23946,17 @@ var PLDNBattModel = (function () {
     '.pfn-pkl-h{position:fixed;width:34px;height:34px;border-radius:50%;background:#2979ff;color:#fff;font-size:18px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 1px 6px rgba(0,0,0,.5);pointer-events:auto;touch-action:none}',
     '.pfn-pkt{position:fixed;left:8px;right:8px;bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:100094;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}',
     '.pfn-pkt .hint{background:#1c1c1e;color:#fff;border-radius:18px;padding:8px 14px;font-size:13px;text-align:center}',
+    'pfn-b{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;-webkit-tap-highlight-color:transparent}',
+    '.pfn-fab{position:fixed;z-index:3000;display:flex;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 3px 12px rgba(0,0,0,.4);transform:translate(-50%,-50%);user-select:none;-webkit-user-select:none;line-height:1.1;text-align:center;overflow:hidden;box-sizing:border-box;touch-action:manipulation}',
+    '.pfn-fab span.t{margin-top:2px;max-width:92%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.pfn-dsp{position:fixed;left:6px;right:6px;z-index:100094;background:#1c1c1e;color:#fff;border-radius:16px;padding:8px 10px;box-shadow:0 4px 24px rgba(0,0,0,.55);font-size:13px;max-height:48vh;overflow-y:auto}',
+    '.pfn-dsp .rw{display:flex;gap:6px;align-items:center;margin:6px 0;overflow-x:auto;-webkit-overflow-scrolling:touch}',
+    '.pfn-dsp .lb{min-width:46px;opacity:.7;font-size:12px}',
+    '.pfn-dsp .ch{padding:7px 11px;border-radius:14px;background:#3a3a3c;white-space:nowrap;font-size:15px}',
+    '.pfn-dsp .ch.on{background:#2e9d4f}',
+    '.pfn-dsp .sw{width:30px;height:30px;min-width:30px;border-radius:50%;border:3px solid #555}',
+    '.pfn-dsp .sw.on{border-color:#fff}',
+    '.pfn-dsp input[type=text]{border:0;border-radius:12px;padding:8px 10px;font-size:15px;background:#fff;color:#000;min-width:0}',
     '.pfn-laybar{position:fixed;left:8px;right:8px;bottom:calc(12px + env(safe-area-inset-bottom,0px));z-index:100095;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;background:rgba(28,28,30,.94);border-radius:16px;padding:10px}'
   ].join('\n');
   document.head.appendChild(css);
@@ -24142,7 +24153,75 @@ var PLDNBattModel = (function () {
     pickFlow(fid, names, function (ok) { if (root) root.style.display = rd; if (ok) go(); });
   }
 
-  // ---------- DUMALOQ TANLAGICH (pick-v1.3) ----------
+  // ---------- TUGMA DIZAYNERI (pick-v1.5) ----------
+  // Foydalanuvchi o'z tugmasini yaratadi: shakl, rang, belgi/matn, o'lcham; tugmani ilovaning xohlagan joyiga suradi.
+  // Natija kodga PLDN.ui.fab('b1', {...}) bo'lib yoziladi; bosilganda funksiya PLDN.launch === 'b1' bilan ishga tushadi.
+  var DS = null;
+  function startDesigner(o) {
+    if (DS || PK) return;
+    o = o || {};
+    var cfg = { id: 'b1', icon: '\u2B50', text: '', shape: 'circle', bg: '#2e9d4f', color: '#ffffff', size: 60, x: 80, y: 60, scr: '' };
+    Object.keys(o.cfg || {}).forEach(function (k) { if (o.cfg[k] != null) cfg[k] = o.cfg[k]; });
+    var W = function () { return window.innerWidth || 360; }, H = function () { return window.innerHeight || 640; };
+    var el = h('pfn-b', { id: 'pfnDsF', cls: 'pfn-fab' }); el.style.zIndex = '100093'; el.style.touchAction = 'none'; el.style.outline = '3px dashed #fff';
+    var panel = h('div', { id: 'pfnDsP', cls: 'pfn-dsp' });
+    document.body.appendChild(el); document.body.appendChild(panel);
+    var nav = false, drag = false, SHAPES = [['circle', '\u26AA'], ['rounded', '\u25A2'], ['square', '\u25A0'], ['pill', '\u2B2C'], ['diamond', '\u25C6'], ['hex', '\u2B21']];
+    var BGS = ['#2e9d4f', '#e53935', '#fb8c00', '#fdd835', '#00acc1', '#1e88e5', '#8e24aa', '#ec407a', '#212121', '#ffffff'];
+    function inUi(t) { return !!(t && t.closest && t.closest('#pfnDsF,#pfnDsP')); }
+    function screenAt(x, y) {
+      el.style.pointerEvents = 'none'; panel.style.pointerEvents = 'none';
+      var t = document.elementFromPoint(x, y); el.style.pointerEvents = nav ? 'none' : ''; panel.style.pointerEvents = '';
+      var sc = t && t.closest ? t.closest('[id^="screen"],[id$="Screen"]') : null; return sc && sc.id ? sc.id : '';
+    }
+    function curScr() { return screenAt(cfg.x / 100 * W(), cfg.y / 100 * H()); }
+    function paintFab() { fabStyle(el, cfg); el.style.zIndex = '100093'; el.style.outline = nav ? 'none' : '3px dashed #fff'; el.style.opacity = nav ? '0.5' : ''; }
+    function place() { if (cfg.y > 52) { panel.style.top = 'calc(8px + env(safe-area-inset-top,0px))'; panel.style.bottom = 'auto'; } else { panel.style.bottom = 'calc(8px + env(safe-area-inset-bottom,0px))'; panel.style.top = 'auto'; } }
+    function chip(txt, on, fn, cls) { return h('div', { cls: (cls || 'ch') + (on ? ' on' : ''), css: cls === 'sw' ? 'background:' + txt : '', text: cls === 'sw' ? '' : txt, onclick: function (e) { e.stopPropagation(); fn(); } }); }
+    function build() {
+      panel.innerHTML = ''; place();
+      var r1 = h('div', { cls: 'rw' }, h('span', { cls: 'lb', text: T('Shakl', 'Форма') })); SHAPES.forEach(function (s) { r1.appendChild(chip(s[1], cfg.shape === s[0], function () { cfg.shape = s[0]; paintFab(); build(); })); });
+      var r2 = h('div', { cls: 'rw' }, h('span', { cls: 'lb', text: T('Rang', 'Цвет') })); BGS.forEach(function (c) { r2.appendChild(chip(c, cfg.bg === c, function () { cfg.bg = c; paintFab(); build(); }, 'sw')); });
+      r2.appendChild(chip('A', cfg.color === '#ffffff', function () { cfg.color = '#ffffff'; paintFab(); build(); })); r2.appendChild(chip('A', cfg.color === '#000000', function () { cfg.color = '#000000'; paintFab(); build(); }));
+      var iIc = h('input', { type: 'text', maxlength: '4', value: cfg.icon, css: 'width:64px;text-align:center', placeholder: '\u2B50' });
+      var iTx = h('input', { type: 'text', maxlength: '16', value: cfg.text, css: 'flex:1', placeholder: T('Yozuv (ixtiyoriy)', 'Надпись (необязательно)') });
+      iIc.addEventListener('input', function () { cfg.icon = iIc.value; paintFab(); }); iTx.addEventListener('input', function () { cfg.text = iTx.value; paintFab(); });
+      var r3 = h('div', { cls: 'rw' }, h('span', { cls: 'lb', text: T('Belgi', 'Знак') }), iIc, iTx);
+      var rg = h('input', { type: 'range', min: '28', max: '160', value: String(cfg.size), css: 'flex:1' }); rg.addEventListener('input', function () { cfg.size = Number(rg.value); paintFab(); });
+      var iId = h('input', { type: 'text', maxlength: '16', value: cfg.id, css: 'width:70px', autocapitalize: 'off' }); iId.addEventListener('input', function () { var v = iId.value.replace(/[^A-Za-z0-9_-]/g, ''); cfg.id = v || cfg.id; });
+      var r4 = h('div', { cls: 'rw' }, h('span', { cls: 'lb', text: T('Kattalik', 'Размер') }), rg, h('span', { cls: 'lb', css: 'min-width:20px', text: 'id' }), iId);
+      var r5 = h('div', { cls: 'rw', css: 'justify-content:space-between' },
+        h('div', { cls: 'ch', text: nav ? '\uD83C\uDFA8 ' + T('Dizayn', 'Дизайн') : '\uD83D\uDC46 ' + T('Ekranni o\u2018zgartirish', 'Сменить экран'), onclick: function (e) { e.stopPropagation(); nav = !nav; if (!nav) { cfg.scr = curScr(); } el.style.pointerEvents = nav ? 'none' : ''; paintFab(); build(); } }),
+        h('div', { cls: 'ch', text: '\u2715', onclick: function (e) { e.stopPropagation(); finish(false); } }),
+        h('div', { cls: 'ch on', text: '\u2713 ' + T('Tayyor', 'Готово'), onclick: function (e) { e.stopPropagation(); cfg.scr = curScr(); finish(true); } }));
+      var hint = h('div', { css: 'font-size:12px;opacity:.75;margin-bottom:2px', text: nav ? T('Ilovada kerakli ekranga o\u2018ting, so\u2018ng \u00ABDizayn\u00BB ni bosing', 'Перейдите на нужный экран, затем «Дизайн»') : T('Tugmani barmoq bilan kerakli joyga suring', 'Перетащите кнопку на нужное место') });
+      panel.appendChild(hint); if (!nav) { panel.appendChild(r1); panel.appendChild(r2); panel.appendChild(r3); panel.appendChild(r4); } panel.appendChild(r5);
+    }
+    var BLK = ['pointerdown', 'pointerup', 'pointermove', 'mousedown', 'mouseup', 'mousemove', 'touchstart', 'touchend', 'touchmove', 'click', 'dblclick', 'contextmenu'];
+    function onBlock(e) {
+      if (nav) return; var t = e.target; if (inUi(t)) return;
+      if (e.stopImmediatePropagation) e.stopImmediatePropagation(); e.stopPropagation();
+      if (e.type === 'click' || e.type === 'contextmenu' || e.type === 'dblclick') e.preventDefault();
+    }
+    BLK.forEach(function (n) { window.addEventListener(n, onBlock, true); });
+    el.addEventListener('pointerdown', function (e) { if (nav) return; e.preventDefault(); e.stopPropagation(); try { el.setPointerCapture(e.pointerId); } catch (_) {} drag = true; });
+    el.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      cfg.x = Math.round(Math.min(97, Math.max(3, e.clientX / W() * 100)) * 10) / 10; cfg.y = Math.round(Math.min(97, Math.max(3, e.clientY / H() * 100)) * 10) / 10;
+      el.style.left = cfg.x + 'vw'; el.style.top = cfg.y + 'vh';
+    });
+    function endDrag(e) { if (!drag) return; drag = false; cfg.scr = screenAt(e.clientX, e.clientY); place(); }
+    el.addEventListener('pointerup', endDrag); el.addEventListener('pointercancel', endDrag);
+    function finish(save) {
+      BLK.forEach(function (n) { window.removeEventListener(n, onBlock, true); });
+      el.remove(); panel.remove(); DS = null;
+      if (save) { cfg.id = cfg.id || 'b1'; if (o.onDone) o.onDone(cfg); } else if (o.onCancel) o.onCancel();
+    }
+    DS = { cancel: function () { finish(false); } };
+    cfg.scr = curScr(); paintFab(); build();
+  }
+
+  // ---------- DUMALOQ TANLAGICH (pick-v1.5) ----------
   // Ilova oddiy ochiq turadi, ustida surib yuriladigan dumaloq. Belgilash rejimida ilovaning HECH QANDAY tugmasi ishlamaydi:
   // har qanday bosish faqat tanlaydi (raqam beriladi), ichiga kirib ketmaydi. Ichiga kirish uchun dumaloqdagi ✕ bilan belgilashni
   // o'chirib, kirib, yana Belgilash bosiladi. Tanlovlar picks['1'], picks['2'] ... sifatida saqlanadi va kodda '@1', '@2' deb ishlatiladi.
@@ -24167,7 +24246,7 @@ var PLDNBattModel = (function () {
     o = o || {};
     function ownList(k) {
       var seen = {}, out = [];
-      document.querySelectorAll('[data-pfn-b="' + k + '"]').forEach(function (e) { var id = e.getAttribute('data-pfn-id') || 'main'; if (seen[id]) return; seen[id] = 1; out.push({ sel: '[data-pfn-b="' + k + '"][data-pfn-id="' + id + '"]', desc: T('Funksiya tugmasi', 'Кнопка функции') + ' (' + id + ')', own: id }); });
+      document.querySelectorAll('[data-pfn-b="' + k + '"]:not(.pfn-fab)').forEach(function (e) { var id = e.getAttribute('data-pfn-id') || 'main'; if (seen[id]) return; seen[id] = 1; out.push({ sel: '[data-pfn-b="' + k + '"][data-pfn-id="' + id + '"]', desc: T('Funksiya tugmasi', 'Кнопка функции') + ' (' + id + ')', own: id }); });
       return out;
     }
     var list = o.own ? ownList(o.key || 'test') : (o.admin ? [] : getSel(o.key)), mode = '', pdTime = 0, menuOn = false, dr = null, tmr = null, raf = 0;
@@ -24451,12 +24530,59 @@ var PLDNBattModel = (function () {
   }
 
   function mkBtn(fid, op) {
+    // Qo'shiladigan tugmalar maxsus <pfn-b> tegida: ilovadagi button/div larning nth-of-type tartibini siljitmaydi
     var v = op.v || {}, ic = v.icon || '\uD83E\uDDE9', tx = v.text || '', kind = PLK[op.p] || 'att', el;
-    var go = function (ev) { if (ev) { ev.preventDefault(); ev.stopPropagation(); } if (fid !== 'test') launch(fid, v.id || 'main'); };
-    if (kind === 'row') el = h('div', { cls: 'settings-group' }, h('div', { cls: 'settings-item', onclick: go }, h('span', { cls: 'settings-icon', text: ic }), h('span', { cls: 'settings-label', text: tx }), h('span', { cls: 'settings-arrow', text: '\u203A' })));
-    else el = h('button', { cls: kind === 'icon' ? 'header-bell' : (kind === 'hdr' ? 'call-hdr-btn' : 'attach-btn'), text: ic, 'aria-label': tx, onclick: go });
+    var go = function (ev) { if (ev) { ev.preventDefault(); ev.stopPropagation(); } fabGo(fid, v.id || 'main'); };
+    if (kind === 'row') el = h('pfn-b', { cls: 'settings-group', css: 'display:block' }, h('div', { cls: 'settings-item', onclick: go }, h('span', { cls: 'settings-icon', text: ic }), h('span', { cls: 'settings-label', text: tx }), h('span', { cls: 'settings-arrow', text: '\u203A' })));
+    else el = h('pfn-b', { cls: kind === 'icon' ? 'header-bell' : (kind === 'hdr' ? 'call-hdr-btn' : 'attach-btn'), text: ic, role: 'button', tabindex: '0', 'aria-label': tx, onclick: go });
     el.setAttribute('data-pfn-b', fid); el.setAttribute('data-pfn-id', String(v.id || 'main'));
     return el;
+  }
+  // ---- erkin joylashadigan tugma (shakl, rang, o'lcham, ekrandagi o'rni) ----
+  var testCtx = null;
+  function fabGo(fid, id) {
+    if (fid !== 'test') { launch(fid, id); return; }
+    var tc = testCtx; if (!tc) { toast(T('Test: tugma bosildi (' + id + ')', 'Тест: нажата кнопка (' + id + ')')); return; }
+    closeRun();
+    setTimeout(function () { withSlots('test', tc.code, function () { runSandbox({ title: tc.title, code: tc.code, test: true, btn: id, onLay: tc.onLay, onEnd: tc.onEnd }); }); }, 80);
+  }
+  var FAB_SH = { circle: { r: '50%' }, rounded: { r: '24%' }, square: { r: '6px' }, pill: { r: '999px' }, diamond: { c: 'polygon(50% 0,100% 50%,50% 100%,0 50%)' }, hex: { c: 'polygon(25% 5%,75% 5%,100% 50%,75% 95%,25% 95%,0 50%)' } };
+  function fabStyle(el, v) {
+    var w = v.shape === 'pill' ? Math.round(v.size * 1.7) : v.size, hh = v.shape === 'pill' ? Math.round(v.size * 0.62) : v.size, sh = FAB_SH[v.shape] || FAB_SH.circle, m = Math.min(w, hh);
+    el.style.left = v.x + 'vw'; el.style.top = v.y + 'vh'; el.style.width = w + 'px'; el.style.height = hh + 'px';
+    el.style.background = v.bg; el.style.color = v.color; el.style.fontSize = Math.round(m * 0.42) + 'px';
+    el.style.borderRadius = sh.r || ''; el.style.clipPath = sh.c || ''; el.style.webkitClipPath = sh.c || '';
+    el.textContent = '';
+    var ic = document.createElement('span'); ic.textContent = v.icon || (v.text ? '' : '\u2605'); el.appendChild(ic);
+    if (v.text) { var t = document.createElement('span'); t.className = 't'; t.textContent = v.text; t.style.fontSize = Math.max(9, Math.round(m * 0.2)) + 'px'; el.appendChild(t); }
+  }
+  function fabEl(fid, v) {
+    var el = h('pfn-b', { cls: 'pfn-fab', role: 'button', tabindex: '0', 'aria-label': v.text || v.id, onclick: function (ev) { ev.preventDefault(); ev.stopPropagation(); fabGo(fid, v.id); } });
+    el.setAttribute('data-pfn-b', fid); el.setAttribute('data-pfn-id', v.id); if (v.scr) el.setAttribute('data-scr', v.scr);
+    fabStyle(el, v); fabStart(); return el;
+  }
+  var fabTimer = 0;
+  function fabStart() { if (!fabTimer) fabTimer = setInterval(fabTick, 400); }
+  function fabTick() {
+    document.querySelectorAll('.pfn-fab[data-scr]').forEach(function (e) {
+      var sid = e.getAttribute('data-scr'); if (!sid) { e.style.display = ''; return; }
+      var sc = document.getElementById(sid), ok = false;
+      if (sc) { var r = sc.getBoundingClientRect(), cs = getComputedStyle(sc); ok = r.width > 40 && r.height > 40 && r.left < (window.innerWidth || 360) - 8 && r.right > 8 && cs.display !== 'none' && cs.visibility !== 'hidden'; }
+      e.style.display = ok ? 'flex' : 'none';
+    });
+  }
+  function fabClean(r, d) {
+    var id = String(d.p || ''), v = d.v || {};
+    if (!/^[A-Za-z0-9_-]{1,16}$/.test(id)) return 'bad_id';
+    var n = 0; Object.keys(r.ui).forEach(function (k) { if (k.indexOf('fab:') === 0 && k !== 'fab:' + id) n++; });
+    if (n >= 8) return 'too_many';
+    var col = function (c, def) { c = String(c || ''); return /^#[0-9a-fA-F]{3,8}$/.test(c) ? c : def; };
+    var num = function (x, a, b, def) { x = Number(x); return isFinite(x) ? Math.min(b, Math.max(a, x)) : def; };
+    return { id: id, icon: String(v.icon || '').slice(0, 8), text: String(v.text || '').slice(0, 16), shape: FAB_SH[v.shape] ? v.shape : 'circle', bg: col(v.bg, '#2e9d4f'), color: col(v.color, '#ffffff'), size: Math.round(num(v.size, 28, 160, 56)), x: Math.round(num(v.x, 0, 100, 80) * 10) / 10, y: Math.round(num(v.y, 0, 100, 60) * 10) / 10, scr: /^[A-Za-z0-9_-]{1,40}$/.test(String(v.scr || '')) ? String(v.scr) : '' };
+  }
+  // Funksiyalarga kirish yo'lini yopib qo'ymaslik uchun himoya
+  function protectedSel(sel) {
+    try { var e = qs(String(sel).split(',')[0]), k = document.getElementById('pldnFuncsRow'); return !!(e && k && (e === k || e.contains(k) || k.contains(e))); } catch (_) { return false; }
   }
   function renderPatch(fid, ops) {
     var css = [], k, op, el, leaf, sel, ref, im;
@@ -24466,7 +24592,8 @@ var PLDNBattModel = (function () {
     document.querySelectorAll('[data-pfn-b="' + fid + '"]').forEach(function (e) { e.remove(); });
     for (k in ops) {
       op = ops[k]; sel = op.p ? selFor(fid, op.p) : null;
-      if (op.op === 'css' || op.op === 'hide') { if (sel) css.push(sel + '{' + (op.op === 'hide' ? 'display:none !important' : op.v) + '}'); }
+      if (op.op === 'css' || op.op === 'hide') { if (sel && !((op.op === 'hide' || /display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?![.\d])/i.test(op.v || '')) && protectedSel(sel))) css.push(sel + '{' + (op.op === 'hide' ? 'display:none !important' : op.v) + '}'); }
+      else if (op.op === 'fab') { document.body.appendChild(fabEl(fid, op.v)); }
       else if (op.op === 'text' && sel) { el = qs(sel.split(',')[0]); leaf = leafOf(el); if (leaf) { if (!leaf.hasAttribute('data-pfn-o')) leaf.setAttribute('data-pfn-o', leaf.textContent); leaf.setAttribute('data-pfn-t', fid); leaf.textContent = op.v; } }
       else if (op.op === 'image' && sel) {
         el = qs(sel.split(',')[0]); im = el ? (el.tagName === 'IMG' ? el : el.querySelector('img')) : null;
@@ -24478,7 +24605,7 @@ var PLDNBattModel = (function () {
         else if (PLC[op.p]) PLC[op.p](mkBtn(fid, op));
       }
       else if (op.op === 'replace') {
-        if (sel) { css.push(sel + '{display:none !important}'); ref = qs(sel); if (ref && ref.insertAdjacentElement) { var nb = mkBtn(fid, op); if (ref.className) nb.className = ref.className; ref.insertAdjacentElement('afterend', nb); } }
+        if (sel && !protectedSel(sel)) { css.push(sel + '{display:none !important}'); ref = qs(sel); if (ref && ref.insertAdjacentElement) { var nb = mkBtn(fid, op); if (ref.className) nb.className = ref.className; ref.insertAdjacentElement('afterend', nb); } }
       }
       else if (op.op === 'robotact') hookRobot(fid, op.p);
       else if (op.op === 'emo2' || op.op === 'emo1') applyEmo(fid, op);
@@ -24509,6 +24636,9 @@ var PLDNBattModel = (function () {
       if (!r.tset.G12) { r.addErr('PLDN.emotion: G12 ' + T('e\u2019lon qilinmagan', 'не объявлено')); return 'not_declared'; }
       var ev = cleanEmo(op, d.v); if (!ev) return 'bad_emotion';
       key = op + ':' + ev.id; r.ui[key] = { op: op, v: ev };
+    } else if (op === 'fab') {
+      var fo = fabClean(r, d); if (typeof fo === 'string') return fo;
+      key = 'fab:' + fo.id; r.ui[key] = { op: 'fab', v: fo };
     } else {
       if (p.charAt(0) === '~' && (op === 'button' || op === 'replace' || op === 'robotact')) return 'unsupported';
       if (p.charAt(0) === '~' ? !/^~[A-Za-z0-9_-]{1,16}$/.test(p) : (p.charAt(0) === '@' ? !r.slotset[p.slice(1)] : !r.tset[p])) { r.addErr('PLDN: ' + p + ' ' + T('e\u2019lon qilinmagan (kodda aynan shu nom bilan yozing)', 'не объявлено')); return 'not_declared'; }
@@ -24587,7 +24717,7 @@ var PLDNBattModel = (function () {
     'window.PLDN=Object.freeze({version:2,dark:__DARK__,launch:__BTN__,toast:function(m){send({t:"toast",m:String(m).slice(0,200)})},close:function(){send({t:"close"})},' +
     'store:{get:function(k){return call("sg",{k:String(k)})},set:function(k,v){return call("ss",{k:String(k),v:String(v)})},del:function(k){return call("sd",{k:String(k)})}},' +
     'ui:Object.freeze({css:function(p,v){return call("ui",{op:"css",p:String(p),v:String(v)})},text:function(p,v){return call("ui",{op:"text",p:String(p),v:String(v)})},hide:function(p,b){return call("ui",{op:"hide",p:String(p),v:b!==false})},' +
-    'button:function(p,o){o=o||{};return call("ui",{op:"button",p:String(p),v:{id:String(o.id||"main"),text:String(o.text||""),icon:String(o.icon||"")}})},replace:function(p,o){o=o||{};return call("ui",{op:"replace",p:String(p),v:{id:String(o.id||"main"),text:String(o.text||""),icon:String(o.icon||"")}})},reset:function(){return call("ui",{op:"reset"})},parts:function(){return call("ui",{op:"parts"})},image:function(p,v){return call("ui",{op:"image",p:String(p),v:String(v)})}}),' +
+    'button:function(p,o){o=o||{};return call("ui",{op:"button",p:String(p),v:{id:String(o.id||"main"),text:String(o.text||""),icon:String(o.icon||"")}})},fab:function(id,o){return call("ui",{op:"fab",p:String(id),v:o&&typeof o==="object"?o:{}})},replace:function(p,o){o=o||{};return call("ui",{op:"replace",p:String(p),v:{id:String(o.id||"main"),text:String(o.text||""),icon:String(o.icon||"")}})},reset:function(){return call("ui",{op:"reset"})},parts:function(){return call("ui",{op:"parts"})},image:function(p,v){return call("ui",{op:"image",p:String(p),v:String(v)})}}),' +
     'robot:Object.freeze({action:function(p){return call("ui",{op:"robotact",p:String(p)})}}),' +
     'emotion:Object.freeze({two:function(d){return call("ui",{op:"emo2",v:JSON.stringify(d||{})})},one:function(d){return call("ui",{op:"emo1",v:JSON.stringify(d||{})})}})});' +
     'send({t:"ready"});})();';
@@ -24639,6 +24769,7 @@ var PLDNBattModel = (function () {
     var el = h('div', { id: 'pfnRun' }, bar, errBox, fr);
     document.body.appendChild(el); applyLay(el, o.layout);
     var uiOnly = isUiOnly(o.code);
+    if (o.test) testCtx = o;
     if (o.test && uiOnly) el.classList.add('peek');
     if (!o.test && uiOnly && !o.keep) { el.style.display = 'none'; setTimeout(function () { if (run === r) closeRun(); }, 2500); }
     var r = { el: el, o: o, errs: errs, t0: Date.now(), ui: {}, tset: tset, slotset: slotset, addErr: addErr, nops: 0, edit: false, layBar: null };
@@ -25144,6 +25275,45 @@ var PLDNBattModel = (function () {
       if (L.length) selBox.appendChild(h('button', { cls: 'pfn-btn sec', css: 'width:100%;margin-top:6px', text: '\uD83D\uDDD1 ' + T('Tanlovni tozalash', 'Очистить выбор'), onclick: function () { setSel('test', []); paintSel(); saveDraft(F); } }));
     }
     body.appendChild(selBox); paintSel();
+    // ---- tugma yaratish (shakl, rang, joy) — bir funksiyaga istalgancha tugma
+    var fabBox = h('div', { cls: 'pfn-card', css: 'margin-top:14px' });
+    function fabsInCode() {
+      var out = [], re = /PLDN\.ui\.fab\('([A-Za-z0-9_-]{1,16})', (\{[^\n]*?\})\); \/\/ fab:\1/g, m;
+      while ((m = re.exec(tCode.value))) { try { var ob = JSON.parse(m[2]); ob.id = m[1]; out.push(ob); } catch (_) {} }
+      return out;
+    }
+    function nextFabId() { var v = tCode.value, i = 1; while (v.indexOf("'b" + i + "'") >= 0 || v.indexOf('"b' + i + '"') >= 0 || v.indexOf('fab:b' + i) >= 0) i++; return 'b' + i; }
+    function putFab(c) {
+      var v = tCode.value, id = c.id;
+      v = v.replace(new RegExp("^[^\\n]*// fab:" + id + "(?![\\w-])[^\\n]*\\n?", 'gm'), '');
+      var line = "PLDN.ui.fab('" + id + "', " + JSON.stringify({ icon: c.icon, text: c.text, shape: c.shape, bg: c.bg, color: c.color, size: c.size, x: c.x, y: c.y, scr: c.scr }) + "); // fab:" + id + "\n";
+      var hasH = v.indexOf("PLDN.launch === '" + id + "'") >= 0 || v.indexOf('PLDN.launch === "' + id + '"') >= 0;
+      var add = line + (hasH ? '' : "if (PLDN.launch === '" + id + "') {\n  PLDN.toast('" + id + T(" tugmasi bosildi", " нажата") + "'); // <- shu yerga tugma funksiyasini yozing\n}\n");
+      var k = v.lastIndexOf('<\/script>'); if (k >= 0) v = v.slice(0, k) + add + v.slice(k); else v = v.replace(/\s*$/, '\n') + add;
+      tCode.value = v; tCode.dispatchEvent(new Event('input')); paintFabs();
+    }
+    function delFab(id) {
+      tCode.value = tCode.value.replace(new RegExp("^[^\\n]*// fab:" + id + "(?![\\w-])[^\\n]*\\n?", 'gm'), '');
+      tCode.dispatchEvent(new Event('input')); paintFabs();
+    }
+    function openDesigner(cfg) {
+      if (root) root.style.display = 'none';
+      var back = function () { if (root) root.style.display = 'flex'; paintFabs(); saveDraft(F); };
+      startDesigner({ cfg: cfg, onDone: function (c) { putFab(c); back(); toast(T('Tugma kodga qo\u2018shildi. Test Mode da sinang', 'Кнопка добавлена в код. Проверьте в Test Mode')); }, onCancel: back });
+    }
+    function paintFabs() {
+      fabBox.innerHTML = '';
+      fabBox.appendChild(h('div', { cls: 'pfn-nm', text: '\uD83D\uDD18 ' + T('Mening tugmalarim', 'Мои кнопки') }));
+      fabBox.appendChild(h('div', { cls: 'pfn-sub', css: 'margin:4px 0 8px', text: T('Istalgan shakl va rangda tugma yarating, ilovaning xohlagan joyiga qo\u2018ying. Bosilganda funksiyangiz ishlaydi: PLDN.launch === \'b1\'', 'Создайте кнопку любой формы и цвета и поставьте куда угодно. При нажатии сработает функция: PLDN.launch === \'b1\'') }));
+      fabsInCode().forEach(function (f) {
+        fabBox.appendChild(h('div', { cls: 'pfn-chip on', css: 'display:block;margin:5px 0;text-align:left', text: '\uD83D\uDD18 ' + f.id + ' \u00B7 ' + (f.icon || '') + ' ' + (f.text || '') + ' \u00B7 ' + f.shape, onclick: function () {
+          sheet(f.id, [{ label: '\u270F\uFE0F ' + T('Tahrirlash', 'Изменить'), fn: function () { openDesigner(f); } }, { label: '\uD83D\uDDD1 ' + T('Tugmani o\u2018chirish', 'Удалить кнопку'), cls: 'red', fn: function () { delFab(f.id); } }]);
+        } }));
+      });
+      fabBox.appendChild(h('button', { cls: 'pfn-btn grn', css: 'width:100%;margin-top:8px', text: '\uFF0B ' + T('Yangi tugma (shakl, rang, joy)', 'Новая кнопка (форма, цвет, место)'), onclick: function () { openDesigner({ id: nextFabId() }); } }));
+    }
+    body.appendChild(fabBox); paintFabs();
+    tCode.addEventListener('blur', paintFabs);
     // qo'shimcha sozlamalar
     var iIcon = h('input', { cls: 'pfn-inp', maxlength: '4', value: F.icon, css: 'width:70px;text-align:center;font-size:22px', oninput: function () { F.icon = iIcon.value || '\uD83E\uDDE9'; dirty(); } });
     function chipRow(opts, key) {
@@ -25280,6 +25450,7 @@ var PLDNBattModel = (function () {
   // ---------- Android "orqaga" ----------
   var prevBack = window.pldnBack;
   window.pldnBack = function () {
+    if (DS) { DS.cancel(); return true; }
     if (PK && PK.mode()) { PK.exitMode(); return true; }
     if (modals.length) { modals[modals.length - 1].close(); return true; }
     if (run) { closeRun(); return true; }
