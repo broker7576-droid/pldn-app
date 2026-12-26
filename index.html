@@ -7582,7 +7582,7 @@
       }
     };
     try {
-      new Function('api', rec.js)(api);
+      throw new Error('Eski turdagi funksiya xavfsizlik sababli o\'chirilgan');
       if (!live.def) throw new Error('define() chaqirilmadi');
     } catch (e) {
       live.styles.forEach(s => s.remove());
@@ -11768,6 +11768,17 @@ async function fbOpenChat(info, ensure) {
     $('pgxMemTitle').textContent = c.type === 'channel' ? T('Obunachilar', 'Подписчики') : T("A'zolar", 'Участники');
     $('pgxMemSearch').placeholder = T("Ism yoki username bo'yicha qidirish", 'Поиск по имени или username');
     const list = $('pgxMemList');
+    const staff = isOwnerOf(c) || (c.admins || []).indexOf((me() || {}).uid) >= 0;
+    const hidden = c.type === 'channel' && (c.hideMembers === 'all' || (c.hideMembers === 'members' && !staff));
+    $('pgxActSearchT').parentElement.style.display = hidden ? 'none' : '';
+    if (hidden) {
+      $('pgxMemSearch').style.display = 'none';
+      list.innerHTML = '';
+      const msg = document.createElement('div'); msg.style.cssText = 'padding:24px 16px;text-align:center;opacity:.6';
+      msg.textContent = c.hideMembers === 'all' ? T("Barcha uchun a'zolar yashirilgan", 'Участники скрыты для всех') : T("Faqat a'zolar uchun yashirilgan", 'Скрыто только для участников');
+      list.appendChild(msg);
+      return;
+    }
     const mine = me();
     const ids = (c.members || []).slice(0, 300);
     const users = await Promise.all(ids.map(function (uid) { return fbGetUser(uid).catch(function () { return { uid: uid, name: '?', username: '', avatar: null, color: fbColorFor(uid) }; }); }));
@@ -11985,12 +11996,32 @@ async function fbOpenChat(info, ensure) {
       ci && ['💬', T('Muhokama', 'Обсуждение'), chD.discussion ? (chD.discussionName || '✓') : T("O'chiq", 'Выкл'), chPickDiscussion],
       ci && ['❤️', T('Reaksiyalar', 'Реакции'), chD.allowedReactions === null ? T('Hammasi', 'Все') : (chD.allowedReactions.length ? String(chD.allowedReactions.length) : T("O'chiq", 'Выкл')), chPickReactions],
       (can(c, 'promote') || can(c, 'perms')) && ['🛡️', T('Boshqaruvchilar', 'Администраторы'), String((c.admins || []).length), chAdmins],
+      cp && ['⚙️', T("Qo'shimcha sozlamalar", 'Дополнительные настройки'), '', chExtra],
       can(c, 'block') && ['🚫', T('Bloklanganlar', 'Заблокированные'), String((c.blocked || []).length), chBlocked],
       can(c, 'viewlog') && ['📋', T('Oxirgi amallar', 'Последние действия'), '', chActions]
     ].filter(Boolean);
     rows.forEach(function (r) {
       const d = chMk('chs-row'); const ic = chMk('ic', r[0]), lb = chMk('lb', r[1]), vl = chMk('vl', r[2]);
       d.append(ic, lb, vl); d.addEventListener('click', r[3]); box.appendChild(d);
+    });
+  }
+  function chExtra() {
+    const c = fbCurrentChat; if (!c) return;
+    chOpenSub(T("Qo'shimcha sozlamalar", 'Дополнительные настройки'), function (b) {
+      const boxes = [];
+      [['all', T("A'zolarni hammadan yashirish", 'Скрыть участников от всех')], ['members', T("A'zolarni faqat boshqaruvchilarga ko'rsatish", 'Показывать участников только админам')]].forEach(function (o) {
+        const l = document.createElement('label'); l.className = 'chs-row'; l.style.gap = '14px';
+        const x = document.createElement('input'); x.type = 'checkbox'; x.checked = c.hideMembers === o[0]; x.style.cssText = 'width:22px;height:22px;flex:none';
+        const t = document.createElement('span'); t.textContent = o[1];
+        x.addEventListener('change', async function () {
+          const val = x.checked ? o[0] : '', old = c.hideMembers || '';
+          boxes.forEach(function (y) { y.disabled = true; if (y !== x) y.checked = false; });
+          try { await fbDb.collection('chats').doc(c.id).update({ hideMembers: val }); c.hideMembers = val; }
+          catch (er) { x.checked = !x.checked; boxes.forEach(function (y, i) { y.checked = old === ['all', 'members'][i]; }); alert(fbErrMsg(er)); }
+          boxes.forEach(function (y) { y.disabled = false; });
+        });
+        boxes.push(x); l.append(x, t); b.appendChild(l);
+      });
     });
   }
   function chOpenSub(title, build) {
@@ -24944,6 +24975,21 @@ var PLDNBattModel = (function () {
   function protectedSel(sel) {
     try { var e = qs(String(sel).split(',')[0]), k = document.getElementById('pldnFuncsRow'); return !!(e && k && (e === k || e.contains(k) || k.contains(e))); } catch (_) { return false; }
   }
+  // 0 = erkin, 1 = o'chirish joyini o'rab turibdi (faqat rang/shrift), 2 = o'chirish joyining o'zi (tegib bo'lmaydi)
+  function guardLevel(sel) {
+    var lv = 0, keys = document.querySelectorAll('#pldnFuncsRow,#pfnRoot,#pfnCfm');
+    try {
+      document.querySelectorAll(sel).forEach(function (e) {
+        keys.forEach(function (k) {
+          if (k === e || k.contains(e)) lv = 2;
+          else if (e.contains(k) && lv < 1) lv = 1;
+        });
+      });
+    } catch (_) { return 2; }
+    return lv;
+  }
+  var SAFE_PROP = /^(--[a-z0-9_-]+|color|background(-color|-image|-size|-position)?|border(-color|-radius)?|font-family):/;
+  function safeOnly(v) { return String(v || '').split(';').filter(function (d) { return SAFE_PROP.test(d); }).join(';'); }
   function renderPatch(fid, ops) {
     var css = [], k, op, el, leaf, sel, ref, im;
     restoreHooks(fid); BINDS[fid] = []; unskin(fid);
@@ -24952,6 +24998,12 @@ var PLDNBattModel = (function () {
     document.querySelectorAll('[data-pfn-b="' + fid + '"]').forEach(function (e) { e.remove(); });
     for (k in ops) {
       op = ops[k]; sel = op.p ? selFor(fid, op.p) : null;
+      var lv = sel ? guardLevel(sel) : 0;
+      if (lv === 2) continue;
+      if (lv === 1) {
+        if (op.op === 'css' && safeOnly(op.v)) css.push(sel + '{' + safeOnly(op.v) + '}');
+        if (op.op !== 'button') continue;
+      }
       if (op.op === 'css' || op.op === 'hide') { if (sel && !((op.op === 'hide' || /display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?![.\d])/i.test(op.v || '')) && protectedSel(sel))) css.push(sel + '{' + (op.op === 'hide' ? 'display:none !important' : op.v) + '}'); }
       else if (op.op === 'fab') { document.body.appendChild(fabEl(fid, op.v)); }
       else if (op.op === 'skin') { if (sel && !protectedSel(sel)) { ref = qs(sel); if (ref) skinApply(fid, ref, op.v); } }
@@ -24967,7 +25019,7 @@ var PLDNBattModel = (function () {
         else if (PLC[op.p]) PLC[op.p](mkBtn(fid, op));
       }
       else if (op.op === 'replace') {
-        if (sel && !protectedSel(sel)) { css.push(sel + '{display:none !important}'); ref = qs(sel); if (ref && ref.insertAdjacentElement) { var nb = mkBtn(fid, op); if (ref.className) nb.className = ref.className; ref.insertAdjacentElement('afterend', nb); } }
+        if (sel && !protectedSel(sel)) { ref = qs(sel); if (ref && ref.insertAdjacentElement) { css.push(sel + '{display:none !important}'); var nb = mkBtn(fid, op); if (ref.className) nb.className = ref.className; ref.insertAdjacentElement('afterend', nb); } }
       }
       else if (op.op === 'robotact') hookRobot(fid, op.p);
       else if (op.op === 'emo2' || op.op === 'emo1') applyEmo(fid, op);
@@ -25050,6 +25102,8 @@ var PLDNBattModel = (function () {
     if (r.layBar) { r.layBar.remove(); r.layBar = null; }
     var n = r.ui ? Object.keys(r.ui).length : 0; if (!n) return;
     if (r.o.test) { renderPatch('test', {}); return; }
+    var was = loadPatch(r.o.fid).ops;
+    if (JSON.stringify(mergeOps(was, r.ui)) === JSON.stringify(was)) { renderPatch(r.o.fid, was); return; }
     confirmPatch(r.o.fid, r.ui);
   }
   function confirmPatch(fid, ops) {
@@ -25096,7 +25150,7 @@ var PLDNBattModel = (function () {
     'button:function(p,o){o=o||{};return call("ui",{op:"button",p:String(p),v:{id:String(o.id||"main"),text:String(o.text||""),icon:String(o.icon||"")}})},skin:function(p,o){return call("ui",{op:"skin",p:String(p),v:o&&typeof o==="object"?o:{}})},bind:function(p,o){o=o||{};return call("ui",{op:"bind",p:String(p),v:{id:String(o.id||"main")}})},fab:function(id,o){return call("ui",{op:"fab",p:String(id),v:o&&typeof o==="object"?o:{}})},replace:function(p,o){o=o||{};return call("ui",{op:"replace",p:String(p),v:{id:String(o.id||"main"),text:String(o.text||""),icon:String(o.icon||"")}})},reset:function(){return call("ui",{op:"reset"})},parts:function(){return call("ui",{op:"parts"})},image:function(p,v){return call("ui",{op:"image",p:String(p),v:String(v)})}}),' +
     'robot:Object.freeze({action:function(p){return call("ui",{op:"robotact",p:String(p)})}}),' +
     'emotion:Object.freeze({two:function(d){return call("ui",{op:"emo2",v:JSON.stringify(d||{})})},one:function(d){return call("ui",{op:"emo1",v:JSON.stringify(d||{})})}})});' +
-    'send({t:"ready"});})();';
+    'function vis(){var b=document.body;if(b&&(b.innerText.trim()||b.querySelector("canvas,img,svg,button,input,video")))send({t:"vis"})}window.addEventListener("load",function(){vis();setTimeout(vis,900)});send({t:"ready"});})();';
   var CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; worker-src blob:; base-uri 'none'; form-action 'none'";
   function buildDoc(code, dark, btn) {
     var isHtml = /<\s*(?:!doctype|html|head|body|div|span|p|h[1-6]|button|canvas|svg|style|script|input|form|ul|ol|table|a|img|section|main|label|textarea|select)\b/i.test(code);
@@ -25120,6 +25174,30 @@ var PLDNBattModel = (function () {
     }
   }
   // o: { title, code, fid, test (vaqtinchalik xotira, natija qaytaradi), onEnd }
+  // --- "Serverga ulash": tayyor shablonni kod maydoniga qo'yadi
+  function plTemplate(kind) {
+    var head = '<div style="font:16px sans-serif;padding:12px"><input id="t" placeholder="Matn yoki son"> <button id="b">Yuborish</button><input id="f" type="file" accept="image/*" hidden><img id="i" width="240"><pre id="o" style="white-space:pre-wrap"></pre></div>\n<script>\n' +
+      'const $=id=>document.getElementById(id);\nasync function call(n,a){const r=await PLDN.server("pl."+n,a||{});if(!r||!r.ok){$("o").textContent="Funksiya tasdiqlanib o\'rnatilgach ishlaydi";return null}return r.result}\n';
+    var body = {
+      data: 'call("load").then(v=>$("t").value=v||"");\n$("b").onclick=async()=>{if(await call("save",{text:$("t").value}))$("o").textContent="Saqlandi"};',
+      top: 'async function show(){const l=await call("top");if(l)$("o").textContent=l.map((x,n)=>(n+1)+". "+x.name+" - "+x.score).join("\\n")}\n$("b").onclick=async()=>{await call("score",{score:Number($("t").value)});show()};show();',
+      count: '$("t").hidden=true;$("b").textContent="+1";\n$("b").onclick=async()=>{const n=await call("count");if(n!==null)$("o").textContent=n};',
+      chat: 'async function show(){const l=await call("messages");if(l)$("o").textContent=l.map(x=>x.name+": "+x.text).join("\\n")}\n$("b").onclick=async()=>{await call("send",{text:$("t").value});$("t").value="";show()};show();setInterval(show,5000);',
+      image: '$("t").hidden=true;$("f").hidden=false;$("b").hidden=true;\ncall("image").then(d=>{if(d)$("i").src=d});\n$("f").onchange=()=>{const m=new Image();m.onload=async()=>{const c=document.createElement("canvas"),k=Math.min(1,480/Math.max(m.width,m.height));c.width=m.width*k;c.height=m.height*k;c.getContext("2d").drawImage(m,0,0,c.width,c.height);const d=c.toDataURL("image/jpeg",0.7);if(await call("setimage",{data:d}))$("i").src=d};const r=new FileReader();r.onload=()=>m.src=r.result;r.readAsDataURL($("f").files[0])};',
+      notify: '$("b").onclick=async()=>{const n=await call("notify",{text:$("t").value});if(n!==null)$("o").textContent="Natija: "+n};'
+    }[kind];
+    return head + body + '\n<\/script>';
+  }
+  function plButtons(ta) {
+    var box = h('div', { css: 'display:flex;flex-wrap:wrap;gap:6px;margin:6px 0' }, h('div', { css: 'width:100%', text: '\uD83D\uDD17 ' + T('Serverga ulash (bosing)', 'Подключить к серверу') }));
+    [['data', 'Saqlash'], ['top', 'Reyting'], ['count', 'Hisoblagich'], ['chat', 'Xabarlar'], ['image', 'Rasm'], ['notify', 'Bildirishnoma']].forEach(function (x) {
+      box.appendChild(h('button', { cls: 'pfn-btn sec', type: 'button', text: x[1], onclick: function () {
+        if (ta.readOnly || (ta.value.trim() && !window.confirm(T('Kod maydonidagi matn almashtirilsinmi?', 'Заменить код?')))) return;
+        ta.value = plTemplate(x[0]); ta.dispatchEvent(new Event('input', { bubbles: true }));
+      } }));
+    });
+    return box;
+  }
   function runSandbox(o) {
     closeRun();
     var dark = document.body.classList.contains('pldn-dark');
@@ -25154,14 +25232,15 @@ var PLDNBattModel = (function () {
     var uiOnly = isUiOnly(o.code);
     if (o.test) testCtx = o;
     if (o.test && uiOnly) el.classList.add('peek');
-    if (!o.test && uiOnly && !o.keep) { el.style.display = 'none'; setTimeout(function () { if (run === r) closeRun(); }, 2500); }
+    if (!o.test && uiOnly && !o.keep) { el.style.display = 'none'; setTimeout(function () { if (run === r && !r.seen) closeRun(); }, 2500); }
     var r = { el: el, o: o, errs: errs, t0: Date.now(), ui: {}, tset: tset, slotset: slotset, addErr: addErr, nops: 0, edit: false, layBar: null };
     function reply(id, v) { try { fr.contentWindow.postMessage({ t: 'res', id: id, v: v }, '*'); } catch (_) {} }
     function used() { var p = sp(o.fid), tot = 0; for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(p) === 0) tot += (localStorage.getItem(k) || '').length; } return tot; }
     r.onMsg = function (e) {
       if (e.source !== fr.contentWindow) return;
       var d = e.data; if (!d || typeof d !== 'object' || typeof d.t !== 'string') return;
-      if (d.t === 'err') {
+      if (d.t === 'vis') { if (o.btn && !r.seen) { r.seen = true; el.style.display = ''; } }
+      else if (d.t === 'err') {
         if (errs.length < 50) errs.push((d.l ? T('qator ', 'строка ') + d.l + ': ' : '') + String(d.m || '').slice(0, 300));
         cnt.textContent = String(errs.length); errBox.style.display = o.test ? 'block' : 'none'; errBox.textContent = errs.slice(-4).join('\n');
       } else if (d.t === 'toast') { if (Date.now() - lastToast > 1000) { lastToast = Date.now(); toast(String(d.m || '').slice(0, 200)); } }
@@ -25615,7 +25694,7 @@ var PLDNBattModel = (function () {
         h('button', { cls: 'pfn-btn sec', css: 'padding:6px 10px;font-size:13px;color:#fff;border-color:#fff', text: 'A\u2212', onclick: function () { fs(-1); } }),
         h('button', { cls: 'pfn-btn sec', css: 'padding:6px 10px;font-size:13px;color:#fff;border-color:#fff', text: 'A+', onclick: function () { fs(1); } }),
         h('button', { cls: 'pfn-btn sec', css: 'padding:6px 10px;font-size:13px;color:#fff;border-color:#fff', text: '\u2715', onclick: function () { confirmBox(T('Kod tozalansinmi?', 'Очистить код?'), '', T('Tozalash', 'Очистить'), 'red').then(function (ok) { if (ok) { tCode.value = F.code = ''; counts(); dirty(); } }); } })),
-      tCode, cCode, fileIn));
+      plButtons(tCode), tCode, cCode, fileIn));
     // dumaloq bilan tanlangan joylar (@1, @2 ...)
     var selBox = h('div', { cls: 'pfn-card', css: 'margin-top:14px' });
     function insertCode(t) {
