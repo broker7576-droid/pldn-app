@@ -1,4 +1,4 @@
-<!-- VERSION: 297 -->
+<!-- VERSION: 296 -->
 <!-- PLDN-FAYL: index.html | versiya: pick-v2.0 | satr: 25933 | 9-dek-2026 -->
 <!DOCTYPE html>
 <html lang="uz">
@@ -8634,7 +8634,10 @@
       if (scr && scr.classList.contains('active')) renderOtherDevices();
     }, err => console.error('Seanslar tinglovchisi', err));
     setInterval(fbTouch, 180000);
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) fbTouch(); });
+    setInterval(() => { if (!document.hidden) fbPing(true); }, 30000);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) fbGoOffline(); else { fbPing(true); fbTouch(); } });
+    window.addEventListener('pagehide', fbGoOffline);
+    fbPing(true); fbTouch();
   }
 
   function fbTouch() {
@@ -8646,6 +8649,28 @@
     bt.set(ref.collection('sessions').doc(fbSid), { lastActive: fbSrvTs() }, { merge: true });
     bt.set(ref, { lastActive: fbSrvTs() }, { merge: true });
     bt.commit().catch(() => {});
+  }
+
+  // Faollik o'z serverimizga yoziladi
+  async function fbSrvApi(path, body) {
+    const me = fbAuth && fbAuth.currentUser;
+    if (!me) return null;
+    const hd = { Authorization: 'Bearer ' + await me.getIdToken() };
+    if (body) hd['Content-Type'] = 'application/json';
+    const r = await fetch('https://134-255-228-146.sslip.io/funcs' + path, { method: body ? 'POST' : 'GET', headers: hd, body: body ? JSON.stringify(body) : undefined, keepalive: !!body });
+    return r.ok ? r.json() : null;
+  }
+  function fbPing(online) { fbSrvApi('/presence', { online }).catch(() => {}); }
+  function fbGoOffline() { fbPing(false); }
+
+  // Bugun: 13:00 · kecha 13:00 · 27.02 13:00 (boshqa yil bo'lsa yili bilan)
+  function fbSeenLabel(d) {
+    const pad = n => String(n).padStart(2, '0');
+    const hm = pad(d.getHours()) + ':' + pad(d.getMinutes());
+    const now = new Date(), y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    if (d.toDateString() === now.toDateString()) return hm;
+    if (d.toDateString() === y.toDateString()) return fbT('kecha ', 'вчера в ') + hm;
+    return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + (d.getFullYear() !== now.getFullYear() ? '.' + d.getFullYear() : '') + ' ' + hm;
   }
 
   async function fbRemoveMySession() {
@@ -8690,15 +8715,25 @@
     const el = document.getElementById('chatDetailStatus');
     if (el) el.textContent = '';
     if (!fbDb || !uid) return;
-    fbPeerUnsub = fbDb.collection('users').doc(uid).onSnapshot(s => {
-      const v = s.data() || {};
-      const d = v.lastActive && v.lastActive.toDate ? v.lastActive.toDate() : null;
+    let v = null, p = null, done = false;
+    const show = () => {
+      if (done || !el || !v) return;
+      let d = v.lastActive && v.lastActive.toDate ? v.lastActive.toDate() : null, live = false;
+      if (p && p.at) {
+        // server soati bo'yicha hisoblanadi (telefon soati noto'g'ri bo'lsa ham)
+        d = new Date(Date.now() - (p.now - p.at)); live = p.online;
+      } else if (d) live = Date.now() - d.getTime() < 240000; // eski versiyadagi foydalanuvchi
       let txt;
-      if ((v.privacy && v.privacy.lastSeen === 'none') || !d) txt = fbT("yaqinda onlayn bo'lgan", 'был(а) недавно');
-      else if (Date.now() - d.getTime() < 240000) txt = fbT('onlayn', 'в сети');
-      else txt = fbT('oxirgi faollik: ', 'был(а): ') + fbTimeLabel(d);
-      if (el) el.textContent = txt;
-    }, () => {});
+      if ((p && p.hidden) || (v.privacy && v.privacy.lastSeen === 'none') || !d) txt = fbT("yaqinda onlayn bo'lgan", 'был(а) недавно');
+      else if (live) txt = fbT('onlayn', 'в сети');
+      else txt = fbT('oxirgi faollik: ', 'был(а): ') + fbSeenLabel(d);
+      el.textContent = txt;
+    };
+    const poll = () => { if (!document.hidden) fbSrvApi('/presence/' + encodeURIComponent(uid)).then(x => { if (x) p = x; show(); }).catch(show); };
+    const off = fbDb.collection('users').doc(uid).onSnapshot(s => { v = s.data() || {}; show(); }, () => {});
+    const timer = setInterval(poll, 5000);
+    poll();
+    fbPeerUnsub = () => { done = true; clearInterval(timer); off(); };
   }
 
   // Maxfiylik sozlamalari (Oxirgi faollik, Profil rasmi): Hamma / Hech kim
