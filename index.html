@@ -745,6 +745,9 @@
   .pldn-call-ov.is-video.connected .pldn-call-remote { display: block; }
   .pldn-call-local { position: absolute; top: calc(16px + env(safe-area-inset-top, 0px)); right: 14px; width: 96px; height: 136px; object-fit: cover; border-radius: 14px; background: #000; border: 2px solid rgba(255,255,255,.35); display: none; z-index: 2; transform: scaleX(-1); }
   .pldn-call-ov.is-video .pldn-call-local { display: block; }
+  /* Oynalarni almashtirish: o'zim katta, sherik kichkina */
+  .pldn-call-ov.swapped .pldn-call-local { top: 0; right: 0; width: 100%; height: 100%; border: 0; border-radius: 0; z-index: 0; }
+  .pldn-call-ov.swapped .pldn-call-remote { inset: auto; top: calc(16px + env(safe-area-inset-top, 0px)); right: 14px; width: 96px; height: 136px; border-radius: 14px; background: #000; border: 2px solid rgba(255,255,255,.35); z-index: 2; }
   .pldn-call-top { position: absolute; top: 18%; left: 0; right: 0; text-align: center; z-index: 1; padding: 0 20px; text-shadow: 0 1px 6px rgba(0,0,0,.5); }
   .pldn-call-ov.is-video.connected .pldn-call-top { top: calc(18px + env(safe-area-inset-top, 0px)); text-align: left; }
   .pldn-call-ov.is-video.connected .pldn-call-avatar { display: none; }
@@ -762,11 +765,12 @@
   .pldn-call-ov.is-video.mode-out .cb-cam, .pldn-call-ov.is-video.mode-active .cb-cam { display: flex; }
   .pldn-call-ov.is-video.mode-out .cb-mir, .pldn-call-ov.is-video.mode-active .cb-mir { display: flex; }
   .cb-mir.on { background: #ff2d87; }
+  .pldn-call-ov.is-video.mode-out .cb-flip, .pldn-call-ov.is-video.mode-active .cb-flip { display: flex; }
   .pldn-call-ov.mode-out .cb-spk, .pldn-call-ov.mode-active .cb-spk { display: flex; }
   .cb-spk[data-nonative] { display: none !important; }
   .cb-spk.on { background: #fff; color: #000; }
-  .pldn-call-ov.is-video .pldn-call-bar { gap: 12px; }
-  .pldn-call-ov.is-video .pldn-call-bar .cb { width: 54px; height: 54px; font-size: 22px; }
+  .pldn-call-ov.is-video .pldn-call-bar { gap: 8px; }
+  .pldn-call-ov.is-video .pldn-call-bar .cb { width: 50px; height: 50px; padding: 0; flex: 0 0 auto; font-size: 21px; }
   /* Qo'ng'iroqni yozib olish */
   .pldn-call-more { position: absolute; top: calc(16px + env(safe-area-inset-top, 0px)); right: 14px; z-index: 4; width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(255,255,255,.18); color: #fff; font-size: 24px; display: none; align-items: center; justify-content: center; }
   .pldn-call-ov.connected .pldn-call-more { display: flex; }
@@ -4050,6 +4054,7 @@
     <button class="cb cb-ctl cb-spk" id="pldnCallSpk">🔈</button>
     <button class="cb cb-ctl cb-mir" id="pldnCallMir">🪞</button>
     <button class="cb cb-ctl cb-cam" id="pldnCallCam">📹</button>
+    <button class="cb cb-ctl cb-flip" id="pldnCallFlip" aria-label="Kamerani almashtirish">🔄</button>
     <button class="cb cb-red cb-decline" id="pldnCallDecline">✖</button>
     <button class="cb cb-green" id="pldnCallAccept">📞</button>
     <button class="cb cb-red cb-end" id="pldnCallEnd">📵</button>
@@ -10658,7 +10663,7 @@ async function fbOpenChat(info, ensure) {
   }
   function hideUi() {
     const ov = $('pldnCallOv');
-    ov.classList.remove('open', 'connected', 'is-video');
+    ov.classList.remove('open', 'connected', 'is-video', 'swapped');
     ['pldnRecBadge', 'pldnRecMenu', 'pldnRecSheet'].forEach(function (id) { $(id).classList.remove('show', 'open'); });
     setMode(null);
     $('pldnCallRemote').srcObject = null;
@@ -10679,12 +10684,15 @@ async function fbOpenChat(info, ensure) {
       try { if (P.Camera && P.Camera.requestPermissions) await P.Camera.requestPermissions({ permissions: ['camera'] }); } catch (_) {}
     }
   }
+  // ----- old / orqa kamera (tanlov saqlanadi) -----
+  let camFace = 'user'; try { if (localStorage.getItem('pldn_cam_face') === 'environment') camFace = 'environment'; } catch (_) {}
+  function camOpts(face) { return { facingMode: face, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } }; }
   async function getMedia(video) {
     await ensurePerms(video);
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('getUserMedia mavjud emas');
     return navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true },
-      video: video ? { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 24, max: 30 } } : false
+      video: video ? camOpts(camFace) : false
     });
   }
   function errText(e) {
@@ -11111,6 +11119,45 @@ async function fbOpenChat(info, ensure) {
     const on = !tr[0].enabled; tr.forEach(function (x) { x.enabled = on; });
     this.classList.toggle('off', !on); this.textContent = on ? '📹' : '🚫';
   });
+  async function flipCam() {
+    const c = call; if (!c || c.ended || c.flipping || !c.stream) return;
+    const old = c.stream.getVideoTracks()[0]; if (!old) return;
+    c.flipping = true;
+    const sender = c.pc && c.pc.getSenders().find(function (s) { return s.track && s.track.kind === 'video'; });
+    const on = old.enabled, prev = camFace, next = prev === 'user' ? 'environment' : 'user';
+    const open = async function (face) {
+      const o = camOpts({ exact: face });
+      const st = await navigator.mediaDevices.getUserMedia({ video: o });
+      return st.getVideoTracks()[0];
+    };
+    // Android ikkala kamerani birga ochmaydi: avval eskisini to'xtatamiz
+    old.stop();
+    let tr = null;
+    try { tr = await open(next); camFace = next; }
+    catch (e) {
+      console.error('kamera almashmadi', e);
+      try { tr = await open(prev); } catch (_) { try { tr = (await navigator.mediaDevices.getUserMedia({ video: true })).getVideoTracks()[0]; } catch (_) {} }
+      recToast(T("Kamerani almashtirib bo'lmadi", 'Не удалось переключить камеру'), 3000);
+    }
+    c.flipping = false;
+    if (!tr) return;
+    if (c.ended) { tr.stop(); return; }
+    tr.enabled = on;
+    c.stream.removeTrack(old); c.stream.addTrack(tr);
+    $('pldnCallLocal').srcObject = c.stream;
+    if (sender) sender.replaceTrack(tr).catch(function (e) { console.error(e); });
+    try { localStorage.setItem('pldn_cam_face', camFace); } catch (_) {}
+    applyMir(c, c.lastDoc); pushMir(c);
+  }
+  $('pldnCallFlip').addEventListener('click', flipCam);
+  // kichkina oynani bossa, katta bilan joy almashadi
+  function swapViews(small) {
+    const ov = $('pldnCallOv');
+    if (!ov.classList.contains('is-video') || !ov.classList.contains('connected')) return;
+    if (ov.classList.contains('swapped') === (small === 'remote')) ov.classList.toggle('swapped');
+  }
+  $('pldnCallLocal').addEventListener('click', function () { swapViews('local'); });
+  $('pldnCallRemote').addEventListener('click', function () { swapViews('remote'); });
   function safeStart(type) {
     try {
       const p = startCall(type);
