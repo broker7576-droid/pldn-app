@@ -1,4 +1,4 @@
-<!-- VERSION: 302 -->
+<!-- VERSION: 299 -->
 <!-- PLDN-FAYL: index.html | versiya: pick-v2.0 | satr: 25933 | 9-dek-2026 -->
 <!DOCTYPE html>
 <html lang="uz">
@@ -13003,13 +13003,16 @@ async function fbOpenChat(info, ensure) {
 </script>
 <script>
 // ===== HIKOYALAR (Firestore, 24 soat, ulashish + ko'rganlar) =====
-// VERSION: firebase-stories-v25
+// VERSION: firebase-stories-v26
 (function () {
   const $ = function (id) { return document.getElementById(id); };
   const T = function (uz, ru) { return fbT(uz, ru); };
   const DAY = 24 * 3600 * 1000;
   const CHUNK = 450 * 1024;
-  const MAX_VIDEO_SEC = 180;
+  const MAX_VIDEO_SEC = 300;        // hikoya videosi: 5 daqiqa
+  const CHAT_VIDEO_SEC = 180;       // chat videosi o'zgarmaydi
+  const SRV = 'https://134-255-228-146.sslip.io/story/';
+  const UP_CHUNK = 2 * 1024 * 1024;
   const PHOTO_MS = 6000;
   const SEEN_KEY = 'pldn_seen_stories';
   const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
@@ -13098,7 +13101,7 @@ async function fbOpenChat(info, ensure) {
   document.body.appendChild(sv);
   const rec = document.createElement('div'); rec.className = 'pgx-rec'; rec.id = 'pgxRec';
   rec.innerHTML = '<video id="pgxRecV" autoplay playsinline muted></video>' +
-    '<div class="pgx-rec-top"><button id="pgxRecClose">✕</button><span class="pgx-rec-time" id="pgxRecT">0:00 / 3:00</span><span style="width:40px"></span></div>' +
+    '<div class="pgx-rec-top"><button id="pgxRecClose">✕</button><span class="pgx-rec-time" id="pgxRecT">0:00 / 5:00</span><span style="width:40px"></span></div>' +
     '<div class="pgx-rec-bar"><button class="pgx-rec-btn" id="pgxRecBtn">●</button></div>' +
     '<div class="pgx-rec-after"><button id="pgxRecRetry" style="background:#333;color:#fff;"></button><button id="pgxRecPost" style="background:#2AABEE;color:#fff;"></button></div>';
   document.body.appendChild(rec);
@@ -13262,8 +13265,8 @@ async function fbOpenChat(info, ensure) {
       snap.forEach(function (d) {
         const v = d.data();
         const ms = v.createdAt && v.createdAt.toMillis ? v.createdAt.toMillis() : now;
-        if (!v.ready) { if (a === myUid && now - ms > 3600000) trash.push(d.ref); return; }
-        list.push({ id: d.id, author: a, kind: v.kind, mime: v.mime || '', n: v.n || 1, dur: v.dur || 0, ms: ms, ref: d.ref });
+        if (!v.ready) { if (a === myUid && now - ms > 6 * 3600000) trash.push(d.ref); return; }
+        list.push({ id: d.id, author: a, srv: v.srv === true, size: v.size || 0, kind: v.kind, mime: v.mime || '', n: v.n || 1, dur: v.dur || 0, ms: ms, ref: d.ref });
       });
       byAuthor[a] = list;
       render();
@@ -13308,8 +13311,39 @@ async function fbOpenChat(info, ensure) {
       offersRefresh();
     }, function (e) { console.error('Fon takliflari', e); });
   }
+  async function srvCall(path, opt) {
+    const token = await me().getIdToken();
+    opt = opt || {};
+    opt.headers = { Authorization: 'Bearer ' + token };
+    const r = await fetch(SRV + path, opt);
+    const j = await r.json().catch(function () { return {}; });
+    if (!r.ok) { const e = new Error(j.error || ('HTTP ' + r.status)); e.status = r.status; e.data = j; throw e; }
+    return j;
+  }
+  window.pldnSrv = { base: SRV, call: srvCall, upload: uploadFile, error: srvError };
+  function srvError(e) {
+    const m = { 'file-too-large': T('Video 4 GB dan katta', 'Видео больше 4 ГБ'), 'disk-full': T("Serverda joy yetarli emas", 'На сервере нет места') };
+    return m[e.message] || fbErrMsg(e);
+  }
+  // Faylni o'zgartirmasdan bo'laklab yuklaydi; uzilsa, to'xtagan joyidan davom etadi
+  async function uploadFile(id, blob, onProg) {
+    let off = 0, tries = 0;
+    while (off < blob.size) {
+      try {
+        const j = await srvCall('up/' + id + '?off=' + off + '&total=' + blob.size, { method: 'PUT', body: blob.slice(off, off + UP_CHUNK) });
+        off = j.size; tries = 0;
+        const pc = Math.floor(off / blob.size * 100);
+        if (onProg) onProg(pc); else toast(T('Hikoya yuklanmoqda (ilovani yopmang): ', 'Публикация (не закрывайте приложение): ') + pc + '%');
+      } catch (e) {
+        if (e.status === 409 && e.data && e.data.size !== undefined && ++tries < 8) { off = e.data.size; continue; }
+        if ((e.status && e.status < 500 && e.status !== 429) || e.status === 507 || ++tries >= 8) throw e;
+        await new Promise(function (r) { setTimeout(r, 2000 * tries); });
+      }
+    }
+  }
   async function delStory(ref) {
     try {
+      srvCall('f/' + ref.id, { method: 'DELETE' }).catch(function () {});
       const subs = await Promise.all([ref.collection('chunks').get(), ref.collection('views').get(), ref.collection('reacts').get()]);
       const b = fbDb.batch();
       subs.forEach(function (s) { s.forEach(function (c) { b.delete(c.ref); }); });
@@ -13378,7 +13412,7 @@ async function fbOpenChat(info, ensure) {
     openSheet(T("Hikoya qo'shish", 'Добавить историю') + ' · ' + T('ulashilgan kontaktlar ko\'radi', 'увидят контакты с общим доступом'), [
       ['🖼️', T('Galereyadan rasm yoki video', 'Фото или видео из галереи'), function () { mediaIn.click(); }],
       ['📷', T('Kameradan rasm', 'Сделать фото'), function () { pickPhoto('CAMERA'); }],
-      ['🎥', T('Kameradan video (3 daqiqagacha)', 'Снять видео (до 3 минут)'), function () { openRecorder(); }]
+      ['🎥', T('Kameradan video (5 daqiqagacha)', 'Снять видео (до 5 минут)'), function () { openRecorder(); }]
     ]);
   }
   // Tahrirlash: yangi rasm/video tanlanadi va u muvaffaqiyatli joylangach eski hikoya o'chiriladi
@@ -13388,52 +13422,26 @@ async function fbOpenChat(info, ensure) {
     openSheet(T("Hikoyani tahrirlash · yangisi eskisining o'rniga qo'yiladi", 'Редактирование: новая история заменит эту'), [
       ['🖼️', T('Galereyadan rasm yoki video', 'Фото или видео из галереи'), arm(function () { mediaIn.click(); })],
       ['📷', T('Kameradan rasm', 'Сделать фото'), arm(function () { pickPhoto('CAMERA'); })],
-      ['🎥', T('Kameradan video (3 daqiqagacha)', 'Снять видео (до 3 минут)'), arm(function () { openRecorder(); })]
+      ['🎥', T('Kameradan video (5 daqiqagacha)', 'Снять видео (до 5 минут)'), arm(function () { openRecorder(); })]
     ]);
-  }
-  function shrink(url, maxSide, q) {
-    return new Promise(function (res, rej) {
-      const im = new Image();
-      im.onload = function () {
-        const k = Math.min(1, maxSide / Math.max(im.width, im.height));
-        const c = document.createElement('canvas'); c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
-        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
-        res(c.toDataURL('image/jpeg', q));
-      };
-      im.onerror = rej; im.src = url;
-    });
   }
   async function pickPhoto(source) {
     const Cam = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Camera;
     if (!Cam) { alert(T('Galereya mavjud emas', 'Галерея недоступна')); return; }
     try {
-      const r = await Cam.getPhoto({ source: source, resultType: 'dataUrl', quality: 80, width: 1280, correctOrientation: true });
-      if (!r || !r.dataUrl) return;
-      await publishPhotoUrl(r.dataUrl);
+      const r = await Cam.getPhoto({ source: source, resultType: 'uri', quality: 100, correctOrientation: true });
+      if (!r || !r.webPath) return;
+      await publishPhoto(await (await fetch(r.webPath)).blob());
     } catch (e) {
       const msg = String((e && (e.message || e.errorMessage)) || e);
       if (!/cancel/i.test(msg)) alert(T('Hikoya joylanmadi: ', 'Не удалось опубликовать: ') + msg);
     }
   }
-
-  async function publishPhotoUrl(src) {
-    let url = src, side = 1280, q = 0.8;
-    if (url.length > 850000) url = await shrink(src, side, q);
-    while (url.length > 850000 && side > 320) { side = Math.round(side * 0.75); q = Math.max(0.5, q - 0.05); url = await shrink(src, side, q); }
-    const m = /^data:([^;]+);base64,(.*)$/.exec(url);
-    if (!m) throw new Error("rasm formati noto'g'ri");
-    await publish({ kind: 'photo', mime: m[1], dur: 0 }, 1, async function () { return m[2]; });
+  function publishPhoto(blob) {
+    return publish({ kind: 'photo', mime: blob.type || 'image/jpeg', dur: 0 }, blob);
   }
   function publishVideo(blob, dur) {
-    const n = Math.max(1, Math.ceil(blob.size / CHUNK));
-    return publish({ kind: 'video', mime: blob.type || 'video/webm', dur: dur }, n, function (i) {
-      return new Promise(function (res, rej) {
-        const r = new FileReader();
-        r.onload = function () { res(String(r.result).split(',')[1] || ''); };
-        r.onerror = rej;
-        r.readAsDataURL(blob.slice(i * CHUNK, (i + 1) * CHUNK));
-      });
-    });
+    return publish({ kind: 'video', mime: (blob.type || 'video/mp4').split(';')[0], dur: dur }, blob);
   }
   // ---------- galereyadan rasm yoki video ----------
   const mediaIn = document.createElement('input');
@@ -13496,7 +13504,7 @@ async function fbOpenChat(info, ensure) {
   window.pldnPrepVideo = async function (f) {
     const meta = await videoMeta(f);
     if (!isFinite(meta.dur) || meta.dur <= 0) throw new Error(T("Video uzunligini aniqlab bo'lmadi", 'Не удалось определить длину видео'));
-    if (meta.dur > MAX_VIDEO_SEC + 1) throw new Error(T('Video 3 daqiqadan uzun.', 'Видео длиннее 3 минут.'));
+    if (meta.dur > CHAT_VIDEO_SEC + 1) throw new Error(T('Video 3 daqiqadan uzun.', 'Видео длиннее 3 минут.'));
     const dur = Math.max(1, Math.round(meta.dur));
     if (f.size <= 6 * 1024 * 1024 && /^video\/(mp4|webm)$/.test(f.type)) return { blob: f, dur: dur };
     const blob = await transcode(f, meta.dur);
@@ -13508,52 +13516,41 @@ async function fbOpenChat(info, ensure) {
     const f = mediaIn.files && mediaIn.files[0]; mediaIn.value = '';
     if (!f) return;
     try {
-      if (/^image\//.test(f.type)) {
-        const dataUrl = await new Promise(function (res, rej) { const r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = rej; r.readAsDataURL(f); });
-        await publishPhotoUrl(dataUrl);
-        return;
-      }
+      if (/^image\//.test(f.type)) { await publishPhoto(f); return; }
       if (!/^video\//.test(f.type)) { alert(T('Faqat rasm yoki video tanlang.', 'Выберите фото или видео.')); return; }
       const meta = await videoMeta(f);
       if (!isFinite(meta.dur) || meta.dur <= 0) throw new Error(T("Video uzunligini aniqlab bo'lmadi", 'Не удалось определить длину видео'));
-      if (meta.dur > MAX_VIDEO_SEC + 1) { alert(T('Video 3 daqiqadan uzun. Qisqaroq video tanlang.', 'Видео длиннее 3 минут. Выберите короче.')); return; }
-      const dur = Math.max(1, Math.round(meta.dur));
-      if (f.size <= 6 * 1024 * 1024 && /^video\/(mp4|webm)$/.test(f.type)) { await publishVideo(f, dur); return; }
-      const blob = await transcode(f, meta.dur, true); // hikoya: yuqori sifat
-      if (!blob || blob.size < 1000) throw new Error(T("Video tayyorlanmadi", 'Видео не подготовлено'));
-      toast('');
-      await publishVideo(blob, dur);
+      if (meta.dur > MAX_VIDEO_SEC + 1) { alert(T('Video 5 daqiqadan uzun. Qisqaroq video tanlang.', 'Видео длиннее 5 минут. Выберите короче.')); return; }
+      await publishVideo(f, Math.max(1, Math.round(meta.dur)));
     } catch (e) {
       toast('');
       alert(T('Hikoya joylanmadi: ', 'Не удалось опубликовать: ') + String((e && (e.message || e.errorMessage)) || e));
     }
   });
-  async function publish(meta, n, getChunk) {
+  async function publish(meta, blob) {
     const m = me(); if (!m) return;
-    const oldRef = (replaceRef && Date.now() - replaceRef.at < 300000) ? replaceRef.ref : null;
+    const oldRef = (replaceRef && Date.now() - replaceRef.at < 900000) ? replaceRef.ref : null;
     replaceRef = null;
     toast(T('Hikoya yuklanmoqda...', 'Публикация истории...'));
+    let ref = null;
     try {
-      const ref = fbDb.collection('stories').doc();
-      await ref.set({ author: m.uid, kind: meta.kind, mime: meta.mime, n: n, dur: meta.dur || 0, ready: false, createdAt: fbSrvTs() });
-      for (let i = 0; i < n; i++) {
-        const d = await getChunk(i);
-        await ref.collection('chunks').doc(String(i).padStart(4, '0')).set({ i: i, d: d });
-        toast(T('Hikoya yuklanmoqda: ', 'Публикация: ') + (i + 1) + '/' + n);
-      }
+      ref = fbDb.collection('stories').doc();
+      await ref.set({ author: m.uid, kind: meta.kind, mime: meta.mime, n: 0, srv: true, size: blob.size, dur: meta.dur || 0, ready: false, createdAt: fbSrvTs() });
+      await uploadFile(ref.id, blob);
       await ref.update({ ready: true });
       if (oldRef) { await delStory(oldRef); }
       toast('✅ ' + T('Hikoya joylandi', 'История опубликована') + (linked.size ? '' : ' · ' + T("hali hech kim bilan ulashilmagan (kontakt profilida ⋮ → +Hikoya)", 'пока ни с кем не общая (профиль контакта ⋮ → +История)')), linked.size ? 2500 : 6000);
     } catch (e) {
       console.error(e);
       toast('');
-      alert(T('Hikoya joylanmadi: ', 'Не удалось опубликовать: ') + fbErrMsg(e));
+      if (ref) delStory(ref);
+      alert(T('Hikoya joylanmadi: ', 'Не удалось опубликовать: ') + srvError(e));
     }
   }
 
   // ---------- video yozish ----------
   let rs = null;
-  function recTime(sec) { return Math.floor(sec / 60) + ':' + pad(sec % 60) + ' / 3:00'; }
+  function recTime(sec) { return Math.floor(sec / 60) + ':' + pad(sec % 60) + ' / 5:00'; }
   async function openRecorder() {
     if (typeof MediaRecorder === 'undefined') { alert(T('Bu qurilmada video yozish ishlamaydi', 'Запись видео не поддерживается')); return; }
     rs = { chunks: [], sec: 0, rec: null, stream: null, blob: null, iv: null };
@@ -13566,7 +13563,7 @@ async function fbOpenChat(info, ensure) {
       const P = (window.Capacitor && window.Capacitor.Plugins) || {};
       try { if (P.VoiceRecorder) { const h = await P.VoiceRecorder.hasAudioRecordingPermission(); if (!h || h.value === false) await P.VoiceRecorder.requestAudioRecordingPermission(); } } catch (_) {}
       try { if (P.Camera && P.Camera.requestPermissions) await P.Camera.requestPermissions({ permissions: ['camera'] }); } catch (_) {}
-      rs.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 1280 }, frameRate: { ideal: 30 } } });
+      rs.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: { facingMode: 'user', width: { ideal: 1080 }, height: { ideal: 1920 }, frameRate: { ideal: 30 } } });
       const v = $('pgxRecV'); v.srcObject = rs.stream; v.muted = true; v.controls = false; v.loop = false; v.play().catch(function () {});
     } catch (e) { closeRecorder(); alert(T('Kamera ochilmadi: ', 'Камера не открылась: ') + ((e && (e.name || e.message)) || e)); }
   }
@@ -13582,7 +13579,7 @@ async function fbOpenChat(info, ensure) {
     if (!rs || !rs.stream) return;
     if (rs.rec && rs.rec.state === 'recording') { stopRecording(); return; }
     const mt = ['video/webm;codecs=vp8,opus', 'video/webm'].find(function (t) { return MediaRecorder.isTypeSupported(t); }) || '';
-    try { rs.rec = new MediaRecorder(rs.stream, mt ? { mimeType: mt, videoBitsPerSecond: 1200000, audioBitsPerSecond: 64000 } : { videoBitsPerSecond: 1200000 }); }
+    try { rs.rec = new MediaRecorder(rs.stream, mt ? { mimeType: mt, videoBitsPerSecond: 5000000, audioBitsPerSecond: 128000 } : { videoBitsPerSecond: 5000000 }); }
     catch (e) { alert(String(e)); return; }
     rs.chunks = []; rs.sec = 0;
     rs.rec.ondataavailable = function (e) { if (e.data && e.data.size) rs.chunks.push(e.data); };
@@ -13610,6 +13607,10 @@ async function fbOpenChat(info, ensure) {
   let V = null;
   async function loadMedia(s) {
     if (V.urls[s.id]) return V.urls[s.id];
+    if (s.srv) {
+      const box = V.urls, j = await srvCall('ticket/' + s.id);
+      return (box[s.id] = SRV + j.path);
+    }
     const cs = await s.ref.collection('chunks').orderBy('i').get();
     const parts = []; cs.forEach(function (d) { parts.push(d.data().d || ''); });
     let url;
@@ -13736,6 +13737,8 @@ async function fbOpenChat(info, ensure) {
     const fill = bars.children[many ? 0 : V.idx].firstChild;
     if (s.kind === 'photo') {
       const im = document.createElement('img'); im.src = url; media.appendChild(im);
+      try { await im.decode(); } catch (_) {}
+      if (!V || tok !== V.tok) return;
       fill.style.transition = 'width ' + PHOTO_MS + 'ms linear';
       void fill.offsetWidth; fill.style.width = '100%';
       V.timer = setTimeout(next, PHOTO_MS);
@@ -13767,13 +13770,18 @@ async function fbOpenChat(info, ensure) {
     try {
       const url = await loadMedia(s);
       if (s.kind === 'photo') {
+        let data = url;
+        if (s.srv) {
+          const blob = await (await fetch(url)).blob();
+          data = await new Promise(function (res, rej) { const fr = new FileReader(); fr.onload = function () { res(String(fr.result)); }; fr.onerror = rej; fr.readAsDataURL(blob); });
+        }
         const m = /^data:([^;]+);base64,(.*)$/.exec(url);
         if (m && window.PldnSave && PldnSave.saveImage) {
           const ext = m[1].indexOf('png') >= 0 ? '.png' : (m[1].indexOf('webp') >= 0 ? '.webp' : '.jpg');
           const path = PldnSave.saveImage('PLDN_' + Date.now() + ext, m[1], m[2]);
           svToast(path ? '✅ ' + T('Galereyaga saqlandi', 'Сохранено в галерею') : T("Saqlab bo'lmadi", 'Не удалось сохранить'));
         } else {
-          const a = document.createElement('a'); a.href = url; a.download = 'PLDN_' + Date.now() + '.jpg';
+          const a = document.createElement('a'); a.href = data; a.download = 'PLDN_' + Date.now() + '.jpg';
           document.body.appendChild(a); a.click(); a.remove();
           svToast(T('Yuklab olindi', 'Скачано'));
         }
@@ -14898,7 +14906,7 @@ async function fbOpenChat(info, ensure) {
 // ===== CHAT VIDEO + KODLAR ===== VERSION: video-v2 (yuklab olish: boshida kodli sahifa)
 (function () {
   const T = function (a, b) { return fbT(a, b); };
-  const CH = 450 * 1024, ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const MAX_VIDEO = 4 * 1024 * 1024 * 1024, SAVE_MAX = 500 * 1024 * 1024, ALPHA = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   const mm = function (s) { s = Math.max(0, Math.round(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
   const el = function (t, css, txt) { const e = document.createElement(t); if (css) e.style.cssText = css; if (txt != null) e.textContent = txt; return e; };
   // ---------- saqlangan videolar bazasi ----------
@@ -14919,8 +14927,16 @@ async function fbOpenChat(info, ensure) {
     return s.match(/.{5}/g).join('-');
   }
   const mem = {};
+  const srvId = function (chatId, msgId) { return 'c.' + chatId + '.' + msgId; };
+  async function srvUrl(chatId, msgId) { const j = await window.pldnSrv.call('ticket/' + srvId(chatId, msgId)); return window.pldnSrv.base + j.path; }
   async function fetchBlob(chatId, msgId, mime) {
     const k = chatId + '/' + msgId; if (mem[k]) return mem[k];
+    const md = await fbDb.collection('chats').doc(chatId).collection('messages').doc(msgId).get();
+    if (md.exists && md.data().srv) {
+      const r = await fetch(await srvUrl(chatId, msgId));
+      if (!r.ok) throw new Error(T('Video topilmadi', 'Видео не найдено'));
+      return (mem[k] = await r.blob());
+    }
     const snap = await fbDb.collection('chats').doc(chatId).collection('messages').doc(msgId).collection('chunks').get();
     const docs = snap.docs.sort(function (a, b) { return a.id < b.id ? -1 : 1; }), parts = [];
     docs.forEach(function (d) { const bin = atob(d.data().d || ''), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); parts.push(u); });
@@ -14938,7 +14954,7 @@ async function fbOpenChat(info, ensure) {
       if (ch) await vPut(ex);
       return { code: code, no: ex.no };
     }
-    if (!m.ready) return { code: code, no: 0 };
+    if (!m.ready || (m.srv && m.size > SAVE_MAX)) return { code: code, no: 0 }; // juda katta video telefonga nusxalanmaydi
     const blob = await fetchBlob(chatId, msgId, m.mime), no = freeNo(await used());
     await vPut({ code: code, chatId: chatId, chat: chatName, type: chatType, msgId: msgId, ms: ms, dur: m.dur || 0, mime: m.mime || 'video/webm', thumb: m.thumb || '', size: blob.size, blob: blob, no: no, pdfCode: pdfCode || '' });
     delete mem[chatId + '/' + msgId];
@@ -14946,6 +14962,7 @@ async function fbOpenChat(info, ensure) {
   };
   window.pldnVideoCleanup = async function (chatId, msgId) {
     try {
+      window.pldnSrv.call('f/' + srvId(chatId, msgId), { method: 'DELETE' }).catch(function () {});
       const snap = await fbDb.collection('chats').doc(chatId).collection('messages').doc(msgId).collection('chunks').get();
       if (snap.empty) return;
       const b = fbDb.batch(); snap.forEach(function (d) { b.delete(d.ref); }); await b.commit();
@@ -14961,10 +14978,10 @@ async function fbOpenChat(info, ensure) {
   const intro = el('div', 'display:none;position:absolute;inset:0;z-index:3;background:#0b1220;color:#fff;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px');
   pl.appendChild(intro); let itv = null;
   function endIntro() { clearInterval(itv); intro.style.display = 'none'; plV.play().catch(function () {}); }
-  function closePlayer() { clearInterval(itv); intro.style.display = 'none'; plD.style.display = 'none'; try { plV.pause(); } catch (_) {} pl.style.display = 'none'; if (plV.src) { URL.revokeObjectURL(plV.src); plV.removeAttribute('src'); plV.load(); } }
+  function closePlayer() { clearInterval(itv); intro.style.display = 'none'; plD.style.display = 'none'; try { plV.pause(); } catch (_) {} pl.style.display = 'none'; if (plV.getAttribute('src')) { if (plV.src.indexOf('blob:') === 0) URL.revokeObjectURL(plV.src); plV.removeAttribute('src'); plV.load(); } }
   plX.addEventListener('click', closePlayer);
   function play(blob, meta) {
-    plV.src = URL.createObjectURL(blob); pl.style.display = 'flex';
+    plV.src = typeof blob === 'string' ? blob : URL.createObjectURL(blob); pl.style.display = 'flex';
     plD.style.display = (meta && meta.no) ? 'block' : 'none';
     plD.onclick = function () { if (meta && meta.no) exportVideo(blob, meta); };
     if (!meta || !meta.no) { plV.play().catch(function () {}); return; }
@@ -15096,7 +15113,7 @@ async function fbOpenChat(info, ensure) {
       if (!m.ready) { toast(T('Video hali yuklanmoqda…', 'Видео ещё загружается…')); return; }
       const c = fbCurrentChat; if (!c) return;
       const t = toast(T('Video yuklanmoqda…', 'Загрузка видео…'), 60000);
-      try { play(await fetchBlob(c.id, id, m.mime)); } catch (e) { alert(fbErrMsg(e)); } finally { t.remove(); }
+      try { play(m.srv ? await srvUrl(c.id, id) : await fetchBlob(c.id, id, m.mime)); } catch (e) { alert(fbErrMsg(e)); } finally { t.remove(); }
     });
     if (m.real && window.pldnRealMark) window.pldnRealMark(b, m);
     messagesArea.appendChild(b);
@@ -15114,7 +15131,14 @@ async function fbOpenChat(info, ensure) {
       v.onerror = function () { done(''); }; v.src = u; setTimeout(function () { done(''); }, 8000);
     });
   }
-  const b64 = function (blob) { return new Promise(function (r) { const fr = new FileReader(); fr.onload = function () { r(String(fr.result).split(',')[1] || ''); }; fr.readAsDataURL(blob); }); };
+  function durOf(blob) {
+    return new Promise(function (res) {
+      const u = URL.createObjectURL(blob), v = document.createElement('video'); let fin = false;
+      const done = function (d) { if (fin) return; fin = true; URL.revokeObjectURL(u); res(isFinite(d) && d > 0 ? Math.round(d) : 0); };
+      v.preload = 'metadata'; v.onloadedmetadata = function () { done(v.duration); }; v.onerror = function () { done(0); };
+      v.src = u; setTimeout(function () { done(0); }, 8000);
+    });
+  }
   async function sendVideo(f, opts) {
     const me = fbAuth && fbAuth.currentUser, chat = fbCurrentChat; if (!me || !chat) return;
     if (window.pldnPmActive && window.pldnPmActive(chat) && !(opts && (opts.pr || (opts.extra && opts.extra.real)))) { // Shaxsiy material
@@ -15124,18 +15148,19 @@ async function fbOpenChat(info, ensure) {
     }
     let mref = null;
     try {
-      if (!window.pldnPrepVideo) throw new Error(T('Video moduli tayyor emas', 'Модуль видео не готов'));
-      const pr = (opts && opts.pr) ? opts.pr : await window.pldnPrepVideo(f), thumb = (opts && opts.thumb) ? opts.thumb : await thumbOf(pr.blob), n = Math.max(1, Math.ceil(pr.blob.size / CH));
+      if (!window.pldnSrv) throw new Error(T('Video moduli tayyor emas', 'Модуль видео не готов'));
+      const pr = (opts && opts.pr) ? opts.pr : { blob: f, dur: await durOf(f) }; // asl fayl, siqilmaydi
+      if (pr.blob.size > MAX_VIDEO) throw new Error(T('Video 4 GB dan katta', 'Видео больше 4 ГБ'));
+      const thumb = (opts && opts.thumb) ? opts.thumb : await thumbOf(pr.blob);
       const ref = fbDb.collection('chats').doc(chat.id); mref = ref.collection('messages').doc();
       const ts = firebase.firestore.FieldValue.serverTimestamp(), bt = fbDb.batch();
-      bt.set(mref, Object.assign({ from: me.uid, type: 'video', dur: pr.dur, mime: pr.blob.type || 'video/webm', n: n, thumb: thumb, ready: false, createdAt: ts }, (opts && opts.extra) || {}, fbTakeReply()));
+      bt.set(mref, Object.assign({ from: me.uid, type: 'video', dur: pr.dur, mime: (pr.blob.type || 'video/mp4').split(';')[0], n: 0, srv: true, size: pr.blob.size, thumb: thumb, ready: false, createdAt: ts }, (opts && opts.extra) || {}, fbTakeReply()));
       bt.set(ref, fbChatUpdate(chat, me.uid, (opts && opts.extra && opts.extra.real) ? T('📸 Real video', '📸 Реальное видео') : T('🎥 Video', '🎥 Видео'), ts), { merge: true });
       await bt.commit();
       const tt = toast('', 600000);
-      for (let i = 0; i < n; i++) {
-        tt.textContent = T('Video yuborilmoqda: ', 'Отправка видео: ') + Math.round(i * 100 / n) + '%';
-        await mref.collection('chunks').doc(String(i).padStart(4, '0')).set({ d: await b64(pr.blob.slice(i * CH, (i + 1) * CH)) });
-      }
+      try {
+        await window.pldnSrv.upload(srvId(chat.id, mref.id), pr.blob, function (pc) { tt.textContent = T('Video yuborilmoqda (ilovani yopmang): ', 'Отправка видео (не закрывайте приложение): ') + pc + '%'; });
+      } catch (e) { tt.remove(); throw new Error(window.pldnSrv.error(e)); }
       tt.remove(); await mref.update({ ready: true });
       try { if (window.pldnPmAfter) window.pldnPmAfter('video', mref.id, chat); } catch (_) {} 
     } catch (e) {
