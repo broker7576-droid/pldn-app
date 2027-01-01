@@ -1,5 +1,5 @@
 // PLDN-FAYL: stories.js | versiya: story-srv-1.1
-// Hikoya va chat/guruh/kanal videolari serveri (pm2: stories, 127.0.0.1:3030, Caddy: /story/*). Faylni o'zgartirmasdan (asl sifatda) saqlaydi va uzatadi.
+// Hikoya va chat/guruh/kanal videolari serveri (pm2: stories, 127.0.0.1:3047, Caddy: /story/*). Faylni o'zgartirmasdan (asl sifatda) saqlaydi va uzatadi.
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -13,7 +13,7 @@ const { getFirestore } = require('firebase-admin/firestore');
 initializeApp({ credential: cert(require('./serviceAccount.json')) });
 const adb = getFirestore();
 
-const PORT = 3030;
+const PORT = 3047;
 const DIR = path.join(__dirname, 'data', 'stories');
 const GB = 1024 * 1024 * 1024;
 const MAX_VIDEO = 4 * GB;           // bitta video
