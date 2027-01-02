@@ -3497,7 +3497,7 @@
           <span class="settings-label" data-i18n="k62">Maxfiylik va xavfsizlik</span>
           <span class="settings-arrow">›</span>
         </div>
-        <div class="settings-item">
+        <div class="settings-item" id="dataStorageRow">
           <span class="settings-icon">💾</span>
           <span class="settings-label" data-i18n="k63">Ma'lumotlar va xotira</span>
           <span class="settings-arrow">›</span>
@@ -9746,6 +9746,7 @@ async function fbOpenChat(info, ensure) {
         let lastDayKey = '';
         docsAsc.forEach(doc => {
           const m = doc.data({ serverTimestamps: 'estimate' });
+          if (m.srv && (m.type === 'image' || m.type === 'voice') && window.pldnMedia) window.pldnMedia(chatId, doc.id, m, () => { if (fbCurrentChat === myChat && fbLastSnap) fbOnSnap(fbLastSnap); }, true);
           const isText = m.type === 'text' && typeof m.text === 'string';
           const isImage = m.type === 'image' && typeof m.image === 'string' && m.image.indexOf('data:image/') === 0;
           const isVoice = m.type === 'voice' && typeof m.audio === 'string' && m.audio.indexOf('data:audio/') === 0;
@@ -9784,6 +9785,7 @@ async function fbOpenChat(info, ensure) {
             }
             if (m.sticker) b.classList.add('sticker-bubble');
             b.dataset.msgId = doc.id;
+            if (m.dsTap) b.addEventListener('click', m.dsTap);
             if (dir === 'outgoing' && window.pldnPmBadge) window.pldnPmBadge(b, doc.id); // faqat yuboruvchiga 🔒
             if ((m.big || m.file) && window.pldnTerm) window.pldnTerm.decorate(b, m);
             if (myChat.type === 'group' && dir === 'incoming' && typeof pldnAddSender === 'function') pldnAddSender(b, m.from);
@@ -10054,10 +10056,8 @@ async function fbOpenChat(info, ensure) {
     }
     const chatRef = fbDb.collection('chats').doc(chat.id);
     const ts = firebase.firestore.FieldValue.serverTimestamp();
-    const batch = fbDb.batch();
     const pmRef = chatRef.collection('messages').doc();
-    batch.set(pmRef, Object.assign({ from: me.uid, type: 'voice', audio: dataUrl, duration: Math.round(duration) || 0, createdAt: ts }, fbTakeReply()));
-    batch.set(chatRef, fbChatUpdate(chat, me.uid, fbT('🎤 Ovozli xabar', '🎤 Голосовое'), ts), { merge: true });
+    const batch = { commit: () => window.pldnSendMedia(chatRef, pmRef, Object.assign({ from: me.uid, type: 'voice', duration: Math.round(duration) || 0, createdAt: ts }, fbTakeReply()), dataUrl, fbChatUpdate(chat, me.uid, fbT('🎤 Ovozli xabar', '🎤 Голосовое'), ts)) };
     try { await batch.commit(); try { if (window.pldnPmAfter) window.pldnPmAfter('voice', pmRef.id, chat); } catch (_) {} } catch (e) { console.error(e); alert(fbErrMsg(e) + '\n[' + ((e && (e.code || e.message)) || e) + ']'); }
   }
 
@@ -10124,10 +10124,8 @@ async function fbOpenChat(info, ensure) {
     }
     const chatRef = fbDb.collection('chats').doc(chat.id);
     const ts = firebase.firestore.FieldValue.serverTimestamp();
-    const batch = fbDb.batch();
     const pmRef = chatRef.collection('messages').doc();
-    batch.set(pmRef, Object.assign({ from: me.uid, type: 'image', image: dataUrl, createdAt: ts }, extra || {}, fbTakeReply()));
-    batch.set(chatRef, fbChatUpdate(chat, me.uid, (extra && extra.real) ? fbT('📸 Real foto', '📸 Реальное фото') : fbT('📷 Rasm', '📷 Фото'), ts), { merge: true });
+    const batch = { commit: () => window.pldnSendMedia(chatRef, pmRef, Object.assign({ from: me.uid, type: 'image', createdAt: ts }, extra || {}, fbTakeReply()), dataUrl, fbChatUpdate(chat, me.uid, (extra && extra.real) ? fbT('📸 Real foto', '📸 Реальное фото') : fbT('📷 Rasm', '📷 Фото'), ts)) };
     try { await batch.commit(); try { if (window.pldnPmAfter) window.pldnPmAfter('image', pmRef.id, chat); } catch (_) {} } catch (e) { console.error(e); alert(fbErrMsg(e) + '\n[' + ((e && (e.code || e.message)) || e) + ']'); }
   }
 
@@ -13322,7 +13320,7 @@ async function fbOpenChat(info, ensure) {
   }
   window.pldnSrv = { base: SRV, call: srvCall, upload: uploadFile, error: srvError };
   function srvError(e) {
-    const m = { 'file-too-large': T('Video 4 GB dan katta', 'Видео больше 4 ГБ'), 'disk-full': T("Serverda joy yetarli emas", 'На сервере нет места') };
+    const m = { 'quota': T("5 GB xotirangiz to'lgan. Joy bo'shating.", 'Ваши 5 ГБ заполнены. Освободите место.'), 'file-too-large': T('Video 4 GB dan katta', 'Видео больше 4 ГБ'), 'disk-full': T("Serverda joy yetarli emas", 'На сервере нет места') };
     return m[e.message] || fbErrMsg(e);
   }
   // Faylni o'zgartirmasdan bo'laklab yuklaydi; uzilsa, to'xtagan joyidan davom etadi
@@ -23736,6 +23734,11 @@ var PLDNBattModel = (function () {
     if (r === 'offline') { showOffline(); return; }
     hideCover(); flushQueue();
   }
+  // Media ro'yxati uchun: kodi bor va hozir ochilmagan chatlar yashiriladi. Ro'yxat olinmasa xato (hech narsa ko'rsatilmaydi)
+  window.pldnLockFilter = async function () {
+    if (!(await refreshList())) throw new Error('protect-list');
+    return function (info) { var sc = scopeOf(info); return !sc || ((prot.has(sc) || srv.has(sc)) && !unlocked.has(sc)); };
+  };
   async function refreshList() {
     var a = await api('/protect/list');
     if (a.ok && a.j && a.j.items) { srv = new Set(a.j.items.map(function (x) { return x.scope; })); prot = new Set(Array.from(prot).filter(function (x) { return srv.has(x); })); saveProt(); return true; }
@@ -26113,6 +26116,384 @@ var PLDNBattModel = (function () {
     setInterval(function () { if (me() && !document.hidden) { syncInstalled(); syncMine(); } }, 300000);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();
+</script>
+<!-- PLDN: Ma'lumotlar va xotira -->
+<style>
+#dsPage{position:fixed;inset:0;z-index:9000;background:var(--bg-color,#fff);color:var(--text-color,#000);display:flex;flex-direction:column;transform:translateX(100%);visibility:hidden;transition:.25s}
+#dsPage.on{transform:none;visibility:visible}
+#dsPage header{display:flex;gap:12px;align-items:center;padding:calc(14px + env(safe-area-inset-top,0px)) 16px 14px;border-bottom:1px solid rgba(128,128,128,.2);font-size:20px;font-weight:700}
+#dsPage button{border:0;background:none;color:#2aa7ea;font-size:16px;padding:6px}
+#dsBody{overflow:auto;padding:16px}
+.dsCard{background:rgba(128,128,128,.08);border-radius:18px;padding:16px;margin-bottom:16px}
+.dsCard div{display:flex;justify-content:space-between;gap:12px;padding:7px 0}
+.dsBar{height:10px;border-radius:5px;background:rgba(128,128,128,.22);overflow:hidden;margin:8px 0}
+.dsBar i{display:block;height:100%;background:#2aa7ea;transition:width .4s}
+#dsBody .dsNav{cursor:pointer;border-bottom:1px solid rgba(128,128,128,.18);padding:13px 0}
+.dsNav{transition:transform .12s,opacity .12s}
+.dsNav:active{opacity:.6;transform:scale(.98)}
+.dsNav svg{width:20px;height:20px;margin-right:12px;flex:none;fill:none;stroke:#2aa7ea;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#dsBody .dsNav{justify-content:flex-start}
+.dsNav span{margin-left:auto}
+#dsBody>*{animation:dsIn .22s ease-out}
+@keyframes dsIn{from{opacity:0;transform:translateY(8px)}}
+#dsBody input,#dsBody select{width:100%;box-sizing:border-box;padding:11px;margin-bottom:8px;border-radius:12px;border:1px solid rgba(128,128,128,.25);background:transparent;color:inherit;font-size:15px}
+.dsGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(105px,1fr));gap:6px}
+.dsIt{position:relative;background:rgba(128,128,128,.08);border-radius:12px;padding:6px;font-size:12px;overflow-wrap:anywhere}
+.dsIt.sel{outline:3px solid #2aa7ea}
+.dsIt img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px}
+.dsIt audio{width:100%}
+.dsList .dsIt{margin-bottom:8px;padding:12px;font-size:14px}
+</style>
+<div id="dsPage"><header><button id="dsBack" aria-label="Orqaga">←</button>Ma'lumotlar va xotira</header><div id="dsBody"></div></div>
+<script>
+(function(){
+  var page=document.getElementById('dsPage'), body=document.getElementById('dsBody'), run=0;
+  function size(n){var u=['B','KB','MB','GB'],i=0;while(n>=1024&&i<3){n/=1024;i++}return (i?n.toFixed(1):n)+' '+u[i]}
+  function row(a,b){return '<div><span>'+a+'</span><span>'+b+'</span></div>'}
+  var ICON={'Rasmlar':'M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4','Videolar':'M3 6h12v12H3zM15 10l6-3v10l-6-3','Matnlar':'M5 6h14M5 12h14M5 18h9',
+    'Audio':'M12 4v10M8 8v4a4 4 0 008 0V8M12 18v3','Havolalar':'M10 14l4-4M8 12l-3 3a3 3 0 004 4l3-3M16 12l3-3a3 3 0 00-4-4l-3 3','Stikerlar':'M12 3a9 9 0 109 9h-6a3 3 0 01-3-3z',
+    'PLDN':'M7 18a4 4 0 010-8 5 5 0 0110 0 4 4 0 010 8z',"O'chirilganlar":'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13','Yuklab':'M12 4v11M7 11l5 5 5-5M5 20h14',
+    'Avtomatik':'M20 11a8 8 0 00-14-4L4 9M4 4v5h5M4 13a8 8 0 0014 4l2-2M20 20v-5h-5','Zaxira':'M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z'};
+  var COL=['#2aa7ea','#7c5cff','#22b573','#f5a623'];
+  function dot(i){return '<i style="display:inline-block;width:10px;height:10px;border-radius:5px;margin-right:8px;background:'+COL[i]+'"></i>'}
+  function donut(u){
+    var a=0,parts=['image','video','audio','other'].map(function(k,i){var from=a;a+=Math.min(100,u[k]/u.quota*100);return COL[i]+' '+from+'% '+a+'%'});
+    parts.push('rgba(128,128,128,.22) '+a+'% 100%');
+    return '<span style="display:block;width:150px;height:150px;margin:12px auto;border-radius:50%;background:conic-gradient('+parts.join(',')+');-webkit-mask:radial-gradient(circle,transparent 52px,#000 53px);mask:radial-gradient(circle,transparent 52px,#000 53px)"></span>';
+  }
+  async function load(){
+    var my=++run;
+    body.innerHTML='<div class="dsCard" id="dsMenu"></div><div class="dsCard" id="dsSrv">Yuklanmoqda…</div><div class="dsCard" id="dsPhone">Yuklanmoqda…</div>';
+    var srv=document.getElementById('dsSrv'), ph=document.getElementById('dsPhone');
+    CATS.forEach(function(c){var d=el('div','dsNav',c[0]);d.appendChild(el('span','','›'));d.onclick=function(){open(c)};document.getElementById('dsMenu').appendChild(d)});
+    (navigator.storage&&navigator.storage.estimate?navigator.storage.estimate():Promise.reject()).then(function(e){
+      if(my===run) ph.innerHTML='<b>Telefonda</b>'+row('Ilova egallagan joy (taxminan)',size(e.usage||0));
+    }).catch(function(){ if(my===run) ph.textContent="Telefondagi hajmni aniqlab bo'lmadi."; });
+    var cl=el('div','dsNav','PLDN bulutli xotirasi');cl.appendChild(el('span','','›'));cl.onclick=function(){cloud('')};document.getElementById('dsMenu').appendChild(cl);
+    var tr=el('div','dsNav',"O'chirilganlar (bulut)");tr.appendChild(el('span','','›'));tr.onclick=trash;document.getElementById('dsMenu').appendChild(tr);
+    var dl=el('div','dsNav','Yuklab olinganlar (videolar)');dl.appendChild(el('span','','›'));dl.onclick=downloads;document.getElementById('dsMenu').appendChild(dl);
+    var ad=el('div','dsNav','Avtomatik yuklab olish');ad.appendChild(el('span','','›'));ad.onclick=settings;document.getElementById('dsMenu').appendChild(ad);
+    var bk=el('div','dsNav','Zaxira nusxasi');bk.appendChild(el('span','','›'));bk.onclick=backup;document.getElementById('dsMenu').appendChild(bk);
+    document.querySelectorAll('#dsMenu .dsNav').forEach(function(n){
+      var t=n.firstChild.textContent, k=Object.keys(ICON).filter(function(k){return t.indexOf(k)===0})[0];
+      if(k)n.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24"><path d="'+ICON[k]+'"/></svg>');
+    });
+    try{
+      var token=await firebase.auth().currentUser.getIdToken();
+      var r=await fetch(window.pldnSrv.base+'usage',{headers:{Authorization:'Bearer '+token}});
+      if(!r.ok) throw new Error(r.status);
+      var u=await r.json(); if(typeof u.used!=='number') throw new Error('bad');
+      if(my!==run) return;
+      var pct=Math.min(100,u.used/u.quota*100);
+      srv.innerHTML='<b>Serverdagi xotira</b>'+row(size(u.used)+' / '+size(u.quota),Math.round(pct)+'%')+
+        donut(u)+
+        row(dot(0)+'Rasmlar',size(u.image))+row(dot(1)+'Videolar',size(u.video))+row(dot(2)+'Audio',size(u.audio))+row(dot(3)+'Boshqa fayllar',size(u.other))+
+        row("Bo'sh joy",size(Math.max(0,u.quota-u.used)));
+    }catch(e){
+      if(my!==run) return;
+      srv.innerHTML="Server ma'lumotini olib bo'lmadi. <button id=\"dsRetry\">Qayta urinish</button>";
+      document.getElementById('dsRetry').onclick=load;
+    }
+  }
+  document.getElementById('dataStorageRow').addEventListener('click',function(){page.classList.add('on');load()});
+  var sub=false;
+  document.getElementById('dsBack').onclick=function(){if(sub){sub=false;load()}else{run++;page.classList.remove('on')}};
+  var LINK=/https?:\/\/[^\s]+/i;
+  var CATS=[['Rasmlar',function(m){return m.type==='image'&&!m.sticker}],['Videolar',function(m){return m.type==='video'}],
+    ['Matnlar',function(m){return m.type==='text'&&m.text}],['Audio va ovozli xabarlar',function(m){return m.type==='voice'}],
+    ['Havolalar',function(m){return LINK.test(m.text||'')}],['Stikerlar va GIF',function(m){return !!m.sticker}]];
+  // Serverdagi rasm va ovozli xabarlar: bir marta yuklab, data: ko'rinishida saqlab turadi
+  var got={};
+  window.pldnMedia=function(chat,id,m,redraw,placeholder){
+    var k=chat+'.'+id, field=m.type==='image'?'image':'audio', v=got[k];
+    if(v&&v.data){m[field]=v.data;return}
+    if(m.ready&&!v&&placeholder&&!autoOn(m.type)){
+      m.dsTap=function(){delete m.dsTap;window.pldnMedia(chat,id,{type:field==='image'?'image':'voice',ready:true},redraw,false);redraw()};
+      m.type='text';m.text=(field==='image'?'📷 Rasm':'🎤 Ovozli xabar')+' — yuklash uchun bosing';return;
+    }
+    if(m.ready&&!v){
+      v=got[k]={wait:[]};
+      (async function(){
+        try{
+          var j=await api('ticket/c.'+k), r=await fetch(window.pldnSrv.base+j.path);
+          if(!r.ok) throw new Error(r.status);
+          var b=await r.blob();
+          v.data=await new Promise(function(res,rej){var f=new FileReader();f.onload=function(){res(f.result)};f.onerror=rej;f.readAsDataURL(b)});
+        }catch(e){v.err=true;setTimeout(function(){delete got[k]},15000)}
+        v.wait.splice(0).forEach(function(fn){fn()});
+      })();
+    }
+    if(v&&!v.data&&!v.err&&redraw&&v.wait.indexOf(redraw)<0)v.wait.push(redraw);
+    if(placeholder){var n=m.type==='image'?'📷 Rasm':'🎤 Ovozli xabar';m.type='text';m.text=n+(v&&v.err?" — yuklab bo'lmadi":' yuklanmoqda…')}
+  };
+  function autoCfg(){try{return JSON.parse(localStorage.getItem('pldnAutoDl'))||{}}catch(e){return {}}}
+  function autoOn(type){var c=navigator.connection||{};return autoCfg()[(c.type==='cellular'?'mobile':'wifi')+'.'+type]!==false}
+  function settings(){
+    sub=true;run++;body.textContent='';
+    body.appendChild(el('h3','','Avtomatik yuklab olish'));
+    [['mobile','Mobil internet'],['wifi','Wi-Fi']].forEach(function(net){
+      var card=el('div','dsCard');card.appendChild(el('b','',net[1]));
+      [['image','Rasmlar'],['voice','Ovozli xabarlar']].forEach(function(t){
+        var row=el('div','',t[1]),sw=document.createElement('input');sw.type='checkbox';sw.style.cssText='width:22px;height:22px;margin:0';
+        sw.checked=autoCfg()[net[0]+'.'+t[0]]!==false;
+        sw.onchange=function(){var c=autoCfg();c[net[0]+'.'+t[0]]=sw.checked;try{localStorage.setItem('pldnAutoDl',JSON.stringify(c))}catch(e){sw.checked=!sw.checked;alert("Sozlama saqlanmadi.")}};
+        row.appendChild(sw);card.appendChild(row);
+      });
+      body.appendChild(card);
+    });
+    body.appendChild(el('p','',"Videolar faqat bosilganda yuklanadi. Eski (Firebase'dagi) rasm va ovozlar xabar bilan birga keladi."));
+  }
+  window.pldnSendMedia=async function(chatRef,ref,base,dataUrl,update){
+    var blob=await (await fetch(dataUrl)).blob(), id='c.'+chatRef.id+'.'+ref.id;
+    var mime=blob.type.split(';')[0];
+    await ref.set(Object.assign(base,{srv:true,mime:mime,size:blob.size,ready:false}));
+    try{
+      await window.pldnSrv.upload(id,blob,function(){});
+      got[chatRef.id+'.'+ref.id]={data:dataUrl,wait:[]};
+      await ref.update({ready:true});
+    }catch(e){
+      await ref.delete().catch(function(){});
+      if(e.message==='quota')alert("5 GB xotirangiz to'lgan. Joy bo'shating.");
+      throw e;
+    }
+    await chatRef.set(update,{merge:true});
+  };
+  function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
+  async function chatName(db,d,me){
+    var c=d.data(); if(c.name) return c.name;
+    var other=(c.members||[]).filter(function(x){return x!==me})[0];
+    if(!other) return 'Saqlanganlar';
+    var u=await db.collection('users').doc(other).get(); return (u.data()||{}).username||'Chat';
+  }
+  async function api(path,opt){
+    opt=opt||{};opt.headers={Authorization:'Bearer '+await firebase.auth().currentUser.getIdToken()};
+    var r=await fetch(window.pldnSrv.base+path,opt), j=await r.json().catch(function(){return {}});
+    if(!r.ok){var e=new Error(j.error||r.status);e.size=j.size;throw e}
+    return j;
+  }
+  function why(e){return ({quota:"5 GB xotira to'lgan.",'disk-full':"Serverda joy yo'q.",'not-empty':"Papka bo'sh emas.",exists:'Bunday papka bor.','bad-name':"Nom noto'g'ri."})[e.message]||"Server bilan bog'lanib bo'lmadi."}
+  async function cloud(folder){
+    sub=true;var my=++run,data;
+    body.textContent='Yuklanmoqda…';
+    try{data=await api('cloud')}catch(e){if(my===run){body.textContent=why(e)+' ';var r=el('button','','Qayta urinish');r.onclick=function(){cloud(folder)};body.appendChild(r)}return}
+    if(my!==run)return;
+    body.textContent='';
+    async function act(a){try{await api('cloud',{method:'POST',body:JSON.stringify(a)})}catch(e){alert(why(e))}if(my===run)cloud(a.op==='rmdir'?'':folder)}
+    function btn(t,fn,red){var b=el('button','',t);b.onclick=fn;if(red)b.style.color='#e53935';return b}
+    body.appendChild(el('h3','',folder||'PLDN bulutli xotirasi'));
+    var pick=el('input'),bar=el('div','dsBar'),fill=el('i');pick.type='file';pick.multiple=true;pick.hidden=true;fill.style.width='0';bar.appendChild(fill);bar.hidden=true;
+    body.appendChild(btn('＋ Fayl yuklash',function(){pick.click()}));
+    if(folder){body.appendChild(btn('← Barcha papkalar',function(){cloud('')}));body.appendChild(btn("Papkani o'chirish",function(){if(confirm("Bo'sh papka o'chirilsinmi?"))act({op:'rmdir',name:folder})},true))}
+    else body.appendChild(btn('＋ Yangi papka',function(){var n=prompt('Papka nomi');if(n)act({op:'mkdir',name:n})}));
+    body.appendChild(pick);body.appendChild(bar);
+    pick.onchange=async function(){
+      bar.hidden=false;
+      for(var f of Array.from(pick.files)){
+        var id=Array.from(crypto.getRandomValues(new Uint8Array(10)),function(x){return ('0'+x.toString(16)).slice(-2)}).join('');
+        var off=0,tries=0;
+        try{
+          while(off<f.size){
+            var qs=new URLSearchParams({off:off,total:f.size,name:f.name,folder:folder,mime:f.type||'application/octet-stream'});
+            try{off=(await api('cloud/up/'+id+'?'+qs,{method:'PUT',body:f.slice(off,off+2097152)})).size;tries=0}
+            catch(e){if(e.message==='quota'||e.message==='disk-full'||++tries>3)throw e;if(e.size!=null)off=e.size;await new Promise(function(r){setTimeout(r,1500)})}
+            fill.style.width=off/f.size*100+'%';
+          }
+        }catch(e){alert(f.name+': '+why(e));break}
+      }
+      if(my===run)cloud(folder);
+    };
+    var q=el('input'),type=el('select'),list=el('div','dsList');q.placeholder='Fayl qidirish';
+    [['Barcha turlar',''],['Rasm','image/'],['Video','video/'],['Audio','audio/'],['Hujjat va boshqa','x']].forEach(function(o){type.appendChild(new Option(o[0],o[1]))});
+    [q,type,list].forEach(function(e){body.appendChild(e)});
+    function draw(){
+      list.textContent='';var t=q.value.toLowerCase();
+      if(!folder&&!t&&!type.value)data.folders.forEach(function(n){var d=el('div','dsNav','📁 '+n);d.onclick=function(){cloud(n)};list.appendChild(d)});
+      var shown=data.files.filter(function(x){return !x.del&&(t||type.value?(!folder||x.folder===folder):x.folder===folder)&&x.name.toLowerCase().indexOf(t)>=0&&(!type.value||(type.value==='x'?!/^(image|video|audio)\//.test(x.mime):x.mime.indexOf(type.value)===0))});
+      if(!shown.length&&(folder||t||type.value))list.appendChild(el('p','',"Fayl yo'q"));
+      shown.forEach(function(x){
+        var c=el('div','dsIt',x.name);c.appendChild(el('div','',size(x.total)+' · '+new Date(x.at).toLocaleDateString('ru-RU')+(x.done?'':' · tugallanmagan')));
+        if(x.done)c.appendChild(btn('Ochish',async function(){try{window.open(window.pldnSrv.base+(await api('cloud/ticket/'+x.id)).path,'_system')}catch(e){alert(why(e))}}));
+        c.appendChild(btn('Nomlash',function(){var n=prompt('Yangi nom',x.name);if(n)act({op:'rename',id:x.id,name:n})}));
+        var mv=el('select');mv.appendChild(new Option("Ko'chirish…",'-'));mv.appendChild(new Option('(papkasiz)',''));data.folders.forEach(function(n){mv.appendChild(new Option(n,n))});
+        mv.onchange=function(){act({op:'move',id:x.id,folder:mv.value})};
+        c.appendChild(btn("O'chirish",function(){if(confirm(x.name+(x.done?" O'chirilganlarga o'tkazilsinmi?":" o'chirilsinmi?")))act({op:'delete',id:x.id})},true));
+        c.appendChild(mv);list.appendChild(c);
+      });
+    }
+    q.oninput=type.onchange=draw;draw();
+  }
+  async function downloads(){
+    sub=true;var my=++run,db,items;
+    body.textContent='Yuklanmoqda…';
+    function tx(mode,fn){return new Promise(function(res,rej){var t=db.transaction('v',mode),q=fn(t.objectStore('v'));t.oncomplete=function(){res(q.result)};t.onerror=t.onabort=function(){rej(t.error)}})}
+    try{
+      db=await new Promise(function(res,rej){var r=indexedDB.open('pldnvid');r.onsuccess=function(){res(r.result)};r.onerror=function(){rej(r.error)}});
+      items=db.objectStoreNames.contains('v')?await tx('readonly',function(o){return o.getAll()}):[];
+      var locked=await window.pldnLockFilter(), all=items.length;
+      items=items.filter(function(x){return !locked({id:x.chatId,type:x.type||'dm'})}).sort(function(a,b){return (b.ms||0)-(a.ms||0)});
+    }catch(e){if(my===run){body.textContent="Ro'yxatni ochib bo'lmadi. ";var r=el('button','','Qayta urinish');r.onclick=downloads;body.appendChild(r)}return}
+    if(my!==run)return;
+    body.textContent='';
+    body.appendChild(el('h3','','Yuklab olinganlar'));
+    if(all>items.length)body.appendChild(el('p','','🔒 Himoyalangan chatlardan yashirildi: '+(all-items.length)));
+    body.appendChild(el('p','',items.length+' ta video · '+size(items.reduce(function(n,x){return n+(x.size||0)},0))));
+    if(!items.length){body.appendChild(el('p','',"Saqlangan video yo'q"));return}
+    async function remove(arr,question){
+      if(!confirm(question))return;
+      try{for(var x of arr)await tx('readwrite',function(o){return o.delete(x.code)})}catch(e){alert("O'chirib bo'lmadi.")}
+      if(my===run)downloads();
+    }
+    var clear=el('button','','Barchasini telefondan o\'chirish');clear.style.color='#e53935';
+    clear.onclick=function(){remove(items,items.length+" ta saqlangan video telefondan o'chirilsinmi? Chatdagi xabarlar qoladi.")};body.appendChild(clear);
+    var list=el('div','dsList');body.appendChild(list);
+    items.forEach(function(x){
+      var c=el('div','dsIt',(x.chat||'Chat')+(x.no?' · #'+x.no:''));
+      c.appendChild(el('div','',size(x.size||0)+(x.ms?' · '+new Date(x.ms).toLocaleDateString('ru-RU'):'')));
+      var o=el('button','','Ochish');o.onclick=function(){
+        var u=URL.createObjectURL(x.blob),w=el('div'),v=el('video'),k=el('button','','✕ Yopish');
+        w.style.cssText='position:fixed;inset:0;z-index:9100;background:#000;display:flex;flex-direction:column;justify-content:center';
+        v.controls=true;v.autoplay=true;v.src=u;v.style.maxHeight='85%';
+        k.onclick=function(){w.remove();URL.revokeObjectURL(u)};w.appendChild(k);w.appendChild(v);page.appendChild(w);
+      };
+      var d=el('button','',"O'chirish");d.style.color='#e53935';d.onclick=function(){remove([x],"Bu video telefondan o'chirilsinmi?")};
+      c.appendChild(o);c.appendChild(d);list.appendChild(c);
+    });
+  }
+  async function backup(){
+    sub=true;var my=++run,data;
+    body.textContent='Yuklanmoqda…';
+    try{data=await api('cloud')}catch(e){if(my===run){body.textContent=why(e)+' ';var r=el('button','','Qayta urinish');r.onclick=backup;body.appendChild(r)}return}
+    if(my!==run)return;
+    body.textContent='';
+    body.appendChild(el('h3','','Zaxira nusxasi'));
+    body.appendChild(el('p','',"Matnli xabarlar (har chatdan oxirgi 300 ta) serveringizga saqlanadi. Rasm, video, ovoz va himoyalangan chatlar kirmaydi. Nusxani ko'rish mumkin, chatlarga qayta yozilmaydi."));
+    var make=el('button','','Zaxira yaratish'),state=el('p');body.appendChild(make);body.appendChild(state);
+    make.onclick=async function(){
+      make.disabled=true;
+      try{
+        var db=firebase.firestore(), me=firebase.auth().currentUser.uid, locked=await window.pldnLockFilter();
+        var chats=(await db.collection('chats').where('members','array-contains',me).get()).docs.filter(function(d){return !locked({id:d.id,type:d.data().type||'dm'})});
+        var out=[];
+        for(var i=0;i<chats.length;i++){
+          state.textContent='Chatlar: '+(i+1)+' / '+chats.length;
+          var ms=await chats[i].ref.collection('messages').orderBy('createdAt','desc').limit(300).get(), list=[];
+          ms.forEach(function(x){var m=x.data();if(m.type==='text'&&m.text)list.unshift({mine:m.from===me,text:m.text,t:m.createdAt&&m.createdAt.toMillis?m.createdAt.toMillis():0})});
+          out.push({chat:await chatName(db,chats[i],me),messages:list});
+        }
+        state.textContent='Serverga yuklanmoqda…';
+        if(data.folders.indexOf('Zaxira')<0)await api('cloud',{method:'POST',body:JSON.stringify({op:'mkdir',name:'Zaxira'})});
+        var blob=new Blob([JSON.stringify(out)],{type:'application/json'}), off=0;
+        var id=Array.from(crypto.getRandomValues(new Uint8Array(10)),function(x){return ('0'+x.toString(16)).slice(-2)}).join('');
+        while(off<blob.size){
+          var qs=new URLSearchParams({off:off,total:blob.size,name:'zaxira-'+new Date().toISOString().slice(0,16)+'.json',folder:'Zaxira',mime:'application/json'});
+          off=(await api('cloud/up/'+id+'?'+qs,{method:'PUT',body:blob.slice(off,off+2097152)})).size;
+        }
+        if(my===run)backup();
+      }catch(e){state.textContent="Zaxira yaratilmadi. "+why(e);make.disabled=false}
+    };
+    var items=data.files.filter(function(x){return x.folder==='Zaxira'&&x.done&&!x.del}).sort(function(a,b){return b.at-a.at});
+    if(!items.length){body.appendChild(el('p','',"Hali zaxira yo'q"));return}
+    var box=el('div','dsList');body.appendChild(box);
+    items.forEach(function(x){
+      var c=el('div','dsIt',new Date(x.at).toLocaleString('ru-RU')+' · '+size(x.total)),o=el('button','',"Ko'rish");
+      o.onclick=async function(){
+        try{
+          var j=await api('cloud/ticket/'+x.id), r=await fetch(window.pldnSrv.base+j.path);if(!r.ok)throw new Error(r.status);
+          view({text:(await r.json()).map(function(c){return '— '+c.chat+' —\n'+c.messages.map(function(m){return (m.mine?'Men: ':'')+m.text}).join('\n')}).join('\n\n')});
+        }catch(e){alert("Nusxani ochib bo'lmadi.")}
+      };
+      c.appendChild(o);box.appendChild(c);
+    });
+  }
+  async function trash(){
+    sub=true;var my=++run,data;
+    body.textContent='Yuklanmoqda…';
+    try{data=await api('cloud')}catch(e){if(my===run){body.textContent=why(e)+' ';var r=el('button','','Qayta urinish');r.onclick=trash;body.appendChild(r)}return}
+    if(my!==run)return;
+    body.textContent='';
+    async function act(a){try{await api('cloud',{method:'POST',body:JSON.stringify(a)})}catch(e){alert(why(e))}if(my===run)trash()}
+    function btn(t,fn,red){var b=el('button','',t);b.onclick=fn;if(red)b.style.color='#e53935';return b}
+    var items=data.files.filter(function(x){return x.del}).sort(function(a,b){return b.del-a.del});
+    body.appendChild(el('h3','',"O'chirilganlar"));
+    body.appendChild(el('p','',"Bu fayllar butunlay o'chirilguncha 5 GB hisobiga kiradi."));
+    if(!items.length){body.appendChild(el('p','',"O'chirilgan fayl yo'q"));return}
+    body.appendChild(btn('Barchasini tozalash',function(){if(confirm(items.length+" ta fayl butunlay o'chirilsinmi?"))act({op:'empty'})},true));
+    var list=el('div','dsList');body.appendChild(list);
+    items.forEach(function(x){
+      var c=el('div','dsIt',x.name);c.appendChild(el('div','',size(x.total)+" · o'chirilgan: "+new Date(x.del).toLocaleString('ru-RU')));
+      c.appendChild(btn('Tiklash',function(){act({op:'restore',id:x.id})}));
+      c.appendChild(btn("Butunlay o'chirish",function(){if(confirm(x.name+" butunlay o'chirilsinmi?"))act({op:'purge',id:x.id})},true));
+      list.appendChild(c);
+    });
+  }
+  function view(m){
+    var o=el('div');o.style.cssText='position:fixed;inset:0;z-index:9100;background:rgba(0,0,0,.92);color:#fff;overflow:auto;display:flex;padding:20px;white-space:pre-wrap;overflow-wrap:anywhere';
+    var c=m.image?el('img'):el('div','',m.text);if(m.image)c.src=m.image;c.style.cssText='margin:auto;max-width:100%';
+    o.appendChild(c);o.onclick=function(){o.remove()};page.appendChild(o);
+    if(m.image&&navigator.canShare)fetch(m.image).then(function(r){return r.blob()}).then(function(b){
+      var f=new File([b],'pldn-rasm.jpg',{type:b.type});if(!navigator.canShare({files:[f]}))return;
+      var sh=el('button','','Ulashish');sh.style.cssText='position:absolute;top:16px;right:16px';
+      sh.onclick=function(e){e.stopPropagation();navigator.share({files:[f]}).catch(function(){})};o.appendChild(sh);
+    });
+  }
+  async function open(cat){
+    sub=true; var my=++run, items=[], picked=new Set(), asc=false, hidden=0;
+    body.textContent='Yuklanmoqda…';
+    try{
+      var db=firebase.firestore(), me=firebase.auth().currentUser.uid;
+      var chats=await db.collection('chats').where('members','array-contains',me).get();
+      var locked=await window.pldnLockFilter();
+      var open_=chats.docs.filter(function(d){return !locked({id:d.id,type:d.data().type||'dm'})});
+      hidden=chats.docs.length-open_.length;
+      await Promise.all(open_.map(async function(d){
+        var name=await chatName(db,d,me);
+        var ms=await d.ref.collection('messages').orderBy('createdAt','desc').limit(300).get();
+        ms.forEach(function(x){var m=x.data();if(cat[1](m))items.push({m:m,ref:x.ref,chat:name,mine:m.from===me,t:m.createdAt&&m.createdAt.toMillis?m.createdAt.toMillis():0})});
+      }));
+    }catch(e){ if(my===run){body.textContent="Ro'yxatni yuklab bo'lmadi. ";var b=el('button','','Qayta urinish');b.onclick=function(){open(cat)};body.appendChild(b)} return; }
+    if(my!==run) return;
+    body.textContent='';
+    items.forEach(function(i){if(i.m.srv&&(i.m.type==='image'||i.m.type==='voice'))window.pldnMedia(i.ref.parent.parent.id,i.ref.id,i.m,function(){var x=got[i.ref.parent.parent.id+'.'+i.ref.id];if(my===run&&x.data){i.m[i.m.type==='image'?'image':'audio']=x.data;draw()}})});
+    body.appendChild(el('h3','',cat[0]));
+    if(hidden) body.appendChild(el('p','','🔒 Himoyalangan chatlar ko\'rsatilmadi: '+hidden));
+    var q=el('input'), sel=el('select'), sort=el('button','','Yangilari avval ⇅'), del=el('button'), list=el('div',/Rasm|Video|Stiker/.test(cat[0])?'dsGrid':'dsList');
+    q.placeholder='Qidirish (matn yoki chat)'; del.style.color='#e53935';
+    sel.appendChild(new Option('Barcha chatlar',''));
+    Array.from(new Set(items.map(function(i){return i.chat}))).sort().forEach(function(n){sel.appendChild(new Option(n,n))});
+    [q,sel,sort,del,list].forEach(function(e){body.appendChild(e)});
+    function draw(){
+      list.textContent=''; del.hidden=!picked.size; del.textContent="O'chirish ("+picked.size+")";
+      var f=q.value.toLowerCase();
+      var shown=items.filter(function(i){return (!sel.value||i.chat===sel.value)&&((i.m.text||'')+' '+i.chat).toLowerCase().indexOf(f)>=0}).sort(function(a,b){return asc?a.t-b.t:b.t-a.t});
+      if(!shown.length) list.appendChild(el('p','',"Hech narsa topilmadi"));
+      shown.forEach(function(i){
+        var m=i.m, c=el('div','dsIt'+(picked.has(i)?' sel':'')), src=m.image||m.thumb;
+        if(src){var im=el('img');im.loading='lazy';im.src=src;c.appendChild(im)}
+        if(m.audio){var au=el('audio');au.controls=true;au.src=m.audio;au.onclick=function(e){e.stopPropagation()};c.appendChild(au)}
+        if(m.text){var t=el('div','',m.text.slice(0,120));c.appendChild(t);
+          if(m.text.length>120)t.textContent+='…'}
+        var n=m.size||(m.image||m.audio||'').length*0.75;
+        var dur=m.dur||m.duration; 
+        c.appendChild(el('small','',i.chat+' · '+new Date(i.t).toLocaleDateString('ru-RU')+(n?' · '+size(Math.round(n)):'')+(dur?' · '+Math.floor(dur/60)+':'+('0'+Math.round(dur%60)).slice(-2):'')));
+        if(m.image||(m.text||'').length>120){var v=el('button','',"To'liq ko'rish");v.onclick=function(e){e.stopPropagation();view(m)};c.appendChild(v)}
+        c.onclick=function(){
+          if(!i.mine){alert("Faqat o'zingiz yuborgan xabarni o'chira olasiz.");return}
+          picked.has(i)?picked.delete(i):picked.add(i); draw();
+        };
+        list.appendChild(c);
+      });
+    }
+    q.oninput=sel.onchange=draw;
+    sort.onclick=function(){asc=!asc;sort.textContent=(asc?'Eskilari avval':'Yangilari avval')+' ⇅';draw()};
+    del.onclick=async function(){
+      if(!confirm(picked.size+" ta xabar chatdan ham butunlay o'chiriladi. Davom etasizmi?"))return;
+      del.disabled=true; var bad=0;
+      for(var i of Array.from(picked)){try{await i.ref.delete();items.splice(items.indexOf(i),1);picked.delete(i)}catch(e){bad++}}
+      del.disabled=false; draw(); if(bad)alert(bad+" ta xabarni o'chirib bo'lmadi.");
+    };
+    draw();
+  }
 })();
 </script>
 </body>
